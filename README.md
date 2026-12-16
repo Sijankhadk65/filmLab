@@ -46,7 +46,6 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 |---|---|---|
 | portra160 | softer, finer Portra | 9 (est.) |
 | portra400 | soft, warm colour negative | 11 |
-| portra400_spectral | Portra 400 from measured Kodak data (see below) | 11 |
 | portra800 | grainier, warmer Portra | 15 (est.) |
 | gold200 | warm, saturated consumer negative | 12 (est.) |
 | ultramax400 | like Gold, a bit less warm, more grain | 14 (est.) |
@@ -58,6 +57,9 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 | tmax400 | fine B&W, smoother than Tri-X | 10 |
 | trix400 | classic B&W | 17 |
 | delta3200 | heavy B&W grain | 30 |
+
+Each Kodak colour negative also has a `<id>_spectral` version (portra160, portra400,
+portra800, gold200, ultramax400, ektar100) built from measured Kodak data. See below.
 
 "est." means Kodak publishes only a Print Grain Index for that film, so the RMS value is
 an estimate. All sizes are in micrometres on a 36 mm frame, so you can add your own stock
@@ -82,13 +84,14 @@ and a generic paper. A stock with a `"spectral"` asset uses measured data instea
    CIE 1931 observer give the final sRGB.
 
 `desktop/make_spectral.py` bakes this from [spektrafilm](https://github.com/andreavolpato/spektrafilm)
-profiles (Kodak Portra 400 on Portra Endura paper) into
+profiles (Kodak Portra 160/400/800, Gold 200, UltraMax 400 and Ektar 100, all printed on
+Portra Endura paper) into
 `app/src/main/assets/spectral/*.json`, so the phone only does per-pixel sums. That data is
 by Andrea Volpato under **CC BY-SA 4.0** (see `assets/spectral/LICENSE-spektrafilm.txt`;
 each asset's `license` field lists the changes). It stays CC BY-SA if you redistribute it.
 
-Checked against spektrafilm's own regression data (grey ramp, spatial and random effects
-off): the negative density matches exactly. The print is within 0.04 in sRGB (about 0.01 on
+Checked against spektrafilm's own regression data for Portra 400 (grey ramp, spatial and
+random effects off): the negative density matches exactly. The print is within 0.04 in sRGB (about 0.01 on
 average): mid-grey is exactly neutral, highlights are slightly brighter and warmer, and
 deep shadows are slightly magenta. Not modelled: spektrafilm's newer spectral upsampling
 (Hanatos 2025), the long tail of DIR diffusion, print glare and gamut compression.
