@@ -46,6 +46,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   the colour pipeline's inputs.
 - Baseline (2026-12-16, Pixel 7 Pro): first capture with Portra 400 ran in about 36 s and
   made 21.2 billion grains. No GL errors.
+- Spectral baseline (2026-12-16, Pixel 7 Pro): Portra 400 spectral, -1 EV, developed in
+  25 s with 10.5 billion grains. No GL errors.
 
 ## Architecture (`app/src/main/java/com/sijan/filmlab/`)
 
