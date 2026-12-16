@@ -1,0 +1,74 @@
+# FilmLab: context for Claude sessions
+
+Android app (Kotlin, minSdk 29, target/compile 34) for a **Pixel 7 Pro**. It captures one
+Camera2 `RAW_SENSOR` frame and develops it on the GPU with a physically based
+silver-halide film simulation (OpenGL ES 3.1 compute). Read `README.md` for the model.
+
+## Rules (from the owner, do not relax)
+
+- **Ask before changing** the grain algorithm, the stock parameters (`stocks.json`), or the
+  colour pipeline (normalize → demosaic/CCM → expose → print, plus `FilmStock.printFit`).
+  Don't change the film model to make something compile or run.
+- `desktop/grain.c` is a **line-for-line twin** of `app/src/main/assets/shaders/grain.comp`.
+  Change both in the same commit.
+- `stocks.json` is shared by the app and the desktop tool. There are two copies:
+  `app/src/main/assets/stocks.json` and `desktop/stocks.json`. `filmsim.py` prefers the
+  desktop one and only falls back to the app's if it's missing. Keep them **byte-identical**
+  (check with `diff -q`).
+- Shaders must pass `glslangValidator` (ES 310 compute).
+- Commit after each working step with a clear message, then push to `origin main`.
+
+## Build, install, debug
+
+```bash
+./gradlew assembleDebug              # Gradle 8.7 wrapper, AGP 8.5.2, Kotlin 1.9.24, JDK 17+ (21 works)
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb logcat -s FilmLab:V AndroidRuntime:E
+```
+
+- `local.properties` (git-ignored) needs `sdk.dir=$ANDROID_HOME`.
+- The app writes **no logcat output**: all status and errors go to the `status` TextView.
+  To read it headlessly: `adb shell uiautomator dump /sdcard/ui.xml` and grep
+  `com.sijan.filmlab:id/status`.
+- Output goes to `/sdcard/Pictures/FilmLab/` as `FILM_<stamp>.dng` and `FILM_<stamp>_<stock>.jpg`.
+- Baseline (2026-12-16, Pixel 7 Pro): first capture with Portra 400 ran in about 36 s and
+  made 21.2 billion grains. No GL errors.
+
+## Architecture (`app/src/main/java/com/sijan/filmlab/`)
+
+| File | Role |
+|---|---|
+| `MainActivity.kt` | UI (stock spinner, EV/grain sliders, shutter, re-develop). Runs all GPU work on one `darkroom` single-thread executor. |
+| `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
+| `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
+| `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
+| `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). |
+| `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`. |
+
+### GPU pipeline (`GpuFilmLab.develop`, shaders in `app/src/main/assets/shaders/`)
+
+1. `normalize.comp`: R16UI raw → R32F mosaic (black/white, WB gains, lens shading)
+2. `demosaic.comp`: Malvar-He-Cutler 5×5 + CCM → linear sRGB, RGBA16F `texA`
+3. `halation.comp`: ¼-res threshold → `blur.comp` (separable Gaussian, 2 dispatches)
+4. `expose.comp`: spectral sensitivity matrix + H&D curves → density `texB`. It also writes
+   per-workgroup expected grain counts to an SSBO (binding 3), which are summed on the CPU
+   for the "billion grains" figure.
+5. `grain.comp`: Boolean-model grain, **tiled 128×128 with `glFinish` per tile** so the
+   GPU watchdog never trips → `texA`
+6. `blur.comp`: enlarger/scanner optics
+7. `print.comp`: paper curve, colour timing, scan levels, sRGB → RGBA8 → `glReadPixels`
+
+`checkGl(stage)` runs after each stage and throws `GL error 0x… in <stage>`, which shows up in
+the status text.
+
+Units: `umPerPx = 36000 µm / width`, so all stock sizes in `stocks.json` are µm on a 36 mm frame.
+
+## Desktop tool (`desktop/`)
+
+`filmsim.py` is the same model on CPU. It compiles `grain.c` into `libgrain.so`
+(gcc + OpenMP) on first run and reads DNGs via rawpy.
+
+## History
+
+- The Kotlin code was written without an SDK. It compiled cleanly on the first real build
+  (2026-12-16) with no source changes.
