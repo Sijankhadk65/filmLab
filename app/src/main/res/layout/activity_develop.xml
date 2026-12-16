@@ -36,13 +36,13 @@
             android:layout_height="wrap_content"
             android:popupBackground="#1D1A17" />
 
-        <TextView android:id="@+id/evLabel" style="@style/Label" />
-        <SeekBar android:id="@+id/ev" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:max="18" android:progress="9" />
+        <TextView android:id="@+id/evLabel" style="@style/DialLabel" android:text="Exposure" />
+        <com.sijan.filmlab.DialView android:id="@+id/ev" android:layout_width="match_parent"
+            android:layout_height="76dp" />
 
-        <TextView android:id="@+id/grainLabel" style="@style/Label" />
-        <SeekBar android:id="@+id/grain" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:max="25" android:progress="5" />
+        <TextView android:id="@+id/grainLabel" style="@style/DialLabel" android:text="Grain size" />
+        <com.sijan.filmlab.DialView android:id="@+id/grain" android:layout_width="match_parent"
+            android:layout_height="76dp" />
 
         <ProgressBar
             android:id="@+id/progress"

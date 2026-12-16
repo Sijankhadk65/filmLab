@@ -56,6 +56,11 @@ class CameraController(
     @Volatile var settings = CaptureSettings(); private set
     /** ISO x seconds the auto exposure would use at 0 EV, from the latest viewfinder frame. */
     @Volatile var meterRef: Double? = null; private set
+    /** The viewfinder's current auto-exposure ISO and exposure time. */
+    @Volatile var liveIso: Int? = null; private set
+    @Volatile var liveExposureNs: Long? = null; private set
+    /** Where autofocus has the lens, in diopters. */
+    @Volatile var liveFocusDiopters: Float? = null; private set
     /** Called on the camera thread with each new meter reference. */
     @Volatile var onMeter: ((Double) -> Unit)? = null
     private var precapture: (() -> Unit)? = null      // camera thread: runs when the AE precapture ends
@@ -132,6 +137,8 @@ class CameraController(
             val comp = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0
             if (iso != null && ns != null && ns > 0) {
                 val ref = iso * (ns / 1e9) / 2.0.pow(comp * compStep)
+                liveIso = iso; liveExposureNs = ns
+                liveFocusDiopters = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
                 meterRef = ref; onMeter?.invoke(ref)
             }
             val p = precapture ?: return

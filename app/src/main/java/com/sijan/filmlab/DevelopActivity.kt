@@ -11,7 +11,6 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -32,16 +31,16 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private lateinit var title: TextView
     private lateinit var preview: ImageView
     private lateinit var stockSpinner: Spinner
-    private lateinit var evBar: SeekBar
-    private lateinit var grainBar: SeekBar
+    private lateinit var evBar: DialView
+    private lateinit var grainBar: DialView
     private lateinit var evLabel: TextView
     private lateinit var grainLabel: TextView
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var developBtn: Button
 
-    private val ev get() = (evBar.progress - 9) / 3f
-    private val grain get() = 0.5f + grainBar.progress * 0.1f
+    private val ev get() = (evBar.value - 9) / 3f
+    private val grain get() = 0.5f + grainBar.value * 0.1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,14 +60,12 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         // Start from the last settings used, on any negative.
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         Lab.stocks.indexOfFirst { it.id == prefs.getString("stock", null) }.takeIf { it >= 0 }?.let { stockSpinner.setSelection(it) }
-        evBar.progress = prefs.getInt("ev", 9); grainBar.progress = prefs.getInt("grain", 5)
-        val labels = object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) = updateLabels()
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        }
-        evBar.setOnSeekBarChangeListener(labels); grainBar.setOnSeekBarChangeListener(labels)
-        updateLabels()
+        // Exposure: -3..+3 EV in thirds. Grain: 0.5x..3.0x in tenths.
+        evBar.setScale(19, 18f, { val t = it - 9; if (t % 3 == 0) (if (t > 0) "+${t / 3}" else "${t / 3}") else null },
+            { (it - 9) % 3 == 0 }, { "%+.1f EV".format((it - 9) / 3f).replace("+0.0", "±0") })
+        grainBar.setScale(26, 14f, { if (it % 5 == 0) "%.1f×".format(0.5f + it * 0.1f) else null },
+            { it % 5 == 0 }, { "%.1f×".format(0.5f + it * 0.1f) })
+        evBar.setValue(prefs.getInt("ev", 9)); grainBar.setValue(prefs.getInt("grain", 5))
 
         developBtn.setOnClickListener { develop() }
         preview.setOnClickListener { openFullSize() }
@@ -85,11 +82,6 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     override fun onPause() {
         Lab.removeListener(this)
         super.onPause()
-    }
-
-    private fun updateLabels() {
-        evLabel.text = "Exposure  %+.1f EV".format(ev)
-        grainLabel.text = "Grain size  %.1f×".format(grain)
     }
 
     private fun reload(keepStatus: Boolean = false) {
@@ -124,7 +116,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private fun develop() {
         val stock = Lab.stocks[stockSpinner.selectedItemPosition]
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putString("stock", stock.id).putInt("ev", evBar.progress).putInt("grain", grainBar.progress).apply()
+            .putString("stock", stock.id).putInt("ev", evBar.value).putInt("grain", grainBar.value).apply()
         if (!Lab.develop(id, stock, ev, grain)) status.text = "The darkroom is busy with another negative. Wait for it to finish."
     }
 

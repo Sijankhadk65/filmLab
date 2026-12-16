@@ -12,13 +12,18 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
         <item name="android:layout_marginEnd">4dp</item>
-        <item name="android:paddingTop">8dp</item>
-        <item name="android:paddingBottom">8dp</item>
+        <item name="android:paddingTop">5dp</item>
+        <item name="android:paddingBottom">5dp</item>
         <item name="android:gravity">center</item>
         <item name="android:background">#1D1A17</item>
         <item name="android:textColor">#E8DCC8</item>
         <item name="android:textSize">12sp</item>
         <item name="android:maxLines">2</item>
+    </style>
+    <style name="DialLabel" parent="Label">
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textSize">12sp</item>
     </style>
     <style name="Label">
         <item name="android:layout_width">match_parent</item>

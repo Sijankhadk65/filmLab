@@ -45,7 +45,12 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 ## Camera controls
 
 The row under the viewfinder sets how the next shot is taken. Tap a control to open its
-panel (Auto switch plus a slider); Flash toggles. Settings are remembered.
+panel: an Auto switch and a dial. Drag or flick the dial under the index mark; it clicks
+at each step, and a tap left or right of the mark moves one step. In Auto the dial is
+greyed and follows what the camera is choosing (ISO, shutter, focus distance). Flash
+toggles. Settings are remembered. The line above the controls is the viewfinder meter:
+the ISO and shutter the next shot will use, and a −3…+3 scale with a marker at its
+exposure relative to auto.
 
 | Control | Auto | Manual |
 |---|---|---|
@@ -180,6 +185,7 @@ app/src/main/java/com/sijan/filmlab/
   Lab.kt                app-wide darkroom: GPU thread, develop job, negative store
   MainActivity.kt       camera screen (capture only) and its controls
   CaptureSettings.kt    focus/WB/ISO/shutter/EV/flash settings, saved in prefs
+  Dials.kt              command dial and exposure meter views
   DarkroomActivity.kt   gallery of negatives
   DevelopActivity.kt    develop one negative (stock, EV, grain)
 app/src/main/assets/shaders/*.comp

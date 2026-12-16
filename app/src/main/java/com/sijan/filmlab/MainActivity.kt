@@ -13,7 +13,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,10 +36,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var darkroomBtn: Button
     private lateinit var lastShot: ImageView
     private lateinit var meter: TextView
+    private lateinit var meterScale: ExposureMeterView
     private lateinit var panel: LinearLayout
     private lateinit var panelLabel: TextView
     private lateinit var panelAuto: SwitchCompat
-    private lateinit var panelSlider: SeekBar
+    private lateinit var dial: DialView
+    private var dialFor: String? = null          // which control the dial's scale is set up for
     private lateinit var ctl: Map<String, TextView>
 
     private var settings = CaptureSettings()
@@ -71,21 +72,18 @@ class MainActivity : AppCompatActivity() {
         darkroomBtn = findViewById(R.id.darkroom)
         lastShot = findViewById(R.id.lastShot)
         meter = findViewById(R.id.meter)
+        meterScale = findViewById(R.id.meterScale)
         panel = findViewById(R.id.panel)
         panelLabel = findViewById(R.id.panelLabel)
         panelAuto = findViewById(R.id.panelAuto)
-        panelSlider = findViewById(R.id.panelSlider)
+        dial = findViewById(R.id.panelDial)
         ctl = mapOf("focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
             "shutter" to R.id.ctlShutter, "ev" to R.id.ctlEv, "flash" to R.id.ctlFlash)
             .mapValues { findViewById(it.value) }
         settings = CaptureSettings.load(this)
         for ((name, v) in ctl) v.setOnClickListener { onControl(name) }
         panelAuto.setOnCheckedChangeListener { b, checked -> if (b.isPressed) onAuto(checked) }
-        panelSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onSlider(p) }
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
-        })
+        dial.onChange = { onSlider(it) }
         refreshControls()
 
         shutter.setOnClickListener { shoot() }
@@ -137,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         awbPresets = CaptureSettings.AWB_PRESETS.filter { it.first in cam.awbModes }
         evRange = cam.evThirdsRange()
         settings = sanitize(settings)
-        cam.onMeter = { runOnUiThread { showMeter() } }
+        cam.onMeter = { runOnUiThread { showMeter(); if (open != null) syncDial() } }
         cam.apply(settings)
         refreshControls()
     }
@@ -204,7 +202,7 @@ class MainActivity : AppCompatActivity() {
     private fun onSlider(p: Int) {
         val s = settings
         change(when (open) {
-            "focus" -> s.copy(focusManual = true, focusDiopters = (camera?.minFocusDiopters ?: 0f) * p / 100f)
+            "focus" -> s.copy(focusManual = true, focusDiopters = focusAt(p))
             "wb" -> s.copy(awbMode = awbPresets[p.coerceIn(0, awbPresets.size - 1)].first)
             "iso" -> s.copy(isoManual = true, iso = isoSteps[p])
             "shutter" -> s.copy(shutterManual = true, shutterNs = shutterSteps[p])
@@ -215,6 +213,72 @@ class MainActivity : AppCompatActivity() {
 
     private fun focusText(d: Float) = if (d <= 0.001f) "∞" else if (1 / d >= 1) "%.1f m".format(1 / d) else "${(100 / d).roundToInt()} cm"
     private fun wbText(mode: Int) = awbPresets.firstOrNull { it.first == mode }?.second ?: "Auto"
+
+    // Focus dial: FOCUS_STEPS even steps in diopters (how a lens's distance scale is spaced),
+    // labelled at round distances.
+    private val focusSteps = 80
+    private fun minFocus() = (camera?.minFocusDiopters ?: 0f).coerceAtLeast(0.001f)
+    private fun focusAt(i: Int) = minFocus() * i / focusSteps
+    private fun focusIndex(d: Float) = (d / minFocus() * focusSteps).roundToInt().coerceIn(0, focusSteps)
+    private fun focusLabels(): Map<Int, String> {
+        val out = sortedMapOf(0 to "∞")
+        for (m in listOf(5.0, 3.0, 2.0, 1.5, 1.0, 0.7, 0.5, 0.4, 0.3, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08)) {
+            val i = (1 / m / minFocus() * focusSteps).roundToInt()
+            if (i > focusSteps || i - out.lastKey() < 4) continue
+            out[i] = if (m >= 1) "${m.toString().removeSuffix(".0")} m" else "${(m * 100).roundToInt()}"
+        }
+        return out
+    }
+
+    /** True for whole stops, on a 1/3-stop scale anchored at [ref]. */
+    private fun wholeStop(v: Double, ref: Double) = Math.floorMod((CaptureSettings.log2(v / ref) * 3).roundToInt(), 3) == 0
+
+    /** Sets up the dial's scale for control [o]. */
+    private fun setupDial(o: String) {
+        dialFor = o
+        when (o) {
+            "focus" -> {
+                val labels = focusLabels()
+                dial.setScale(focusSteps + 1, 8f, { labels[it] }, { it in labels },
+                    { focusText(focusAt(it)) })
+            }
+            "wb" -> dial.setScale(awbPresets.size, 84f, { awbPresets[it].second }, { true }, { awbPresets[it].second })
+            "iso" -> dial.setScale(isoSteps.size, 16f,
+                { if (wholeStop(isoSteps[it].toDouble(), 100.0)) "${isoSteps[it]}" else null },
+                { wholeStop(isoSteps[it].toDouble(), 100.0) }, { "ISO ${isoSteps[it]}" })
+            "shutter" -> dial.setScale(shutterSteps.size, 16f,
+                { if (wholeStop(shutterSteps[it].toDouble(), 1e9)) CaptureSettings.shutterText(shutterSteps[it]) else null },
+                { wholeStop(shutterSteps[it].toDouble(), 1e9) }, { CaptureSettings.shutterText(shutterSteps[it]) })
+            "ev" -> dial.setScale(evRange.last - evRange.first + 1, 18f,
+                { val t = evRange.first + it; if (t % 3 == 0) (if (t > 0) "+${t / 3}" else "${t / 3}") else null },
+                { (evRange.first + it) % 3 == 0 }, { CaptureSettings.evText((evRange.first + it) / 3.0) + " EV" })
+        }
+    }
+
+    /** Puts the dial on the current value; in Auto, on what the camera is choosing, greyed. */
+    private fun syncDial() {
+        val o = open ?: return
+        if (dialFor != o) setupDial(o)
+        val s = settings
+        val cam = camera
+        when (o) {
+            "focus" -> { dial.dimmed = !s.focusManual; dial.autoShowsValue = true
+                dial.setValue(focusIndex(if (s.focusManual) s.focusDiopters else cam?.liveFocusDiopters ?: 0f)) }
+            "wb" -> { dial.dimmed = s.awbMode !in awbPresets.map { it.first }; dial.autoShowsValue = false
+                dial.setValue(awbPresets.indexOfFirst { it.first == s.awbMode }.coerceAtLeast(0)) }
+            "iso" -> { dial.dimmed = !s.isoManual; dial.autoShowsValue = true
+                val iso = if (s.isoManual) s.iso else (planned()?.first ?: cam?.liveIso ?: s.iso)
+                dial.setValue(isoSteps.indexOf(nearest(isoSteps, iso))) }
+            "shutter" -> { dial.dimmed = !s.shutterManual; dial.autoShowsValue = true
+                val ns = if (s.shutterManual) s.shutterNs else (planned()?.second ?: cam?.liveExposureNs ?: s.shutterNs)
+                dial.setValue(shutterSteps.indexOf(nearestL(shutterSteps, ns))) }
+            "ev" -> { dial.dimmed = s.isoManual && s.shutterManual; dial.autoShowsValue = false; dial.setValue(s.evThirds - evRange.first) }
+        }
+    }
+
+    /** ISO and time the next shot will use, when ISO or shutter is manual. */
+    private fun planned(): Triple<Int?, Long?, Float>? =
+        if (settings.autoExposure) null else camera?.let { runCatching { it.plan(settings) }.getOrNull() }
 
     private fun refreshControls() {
         val s = settings
@@ -227,43 +291,43 @@ class MainActivity : AppCompatActivity() {
         for ((name, v) in ctl) v.setBackgroundColor(if (name == open) 0xFF4A3A2E.toInt() else 0xFF1D1A17.toInt())
         val o = open
         panel.visibility = if (o == null) View.GONE else View.VISIBLE
-        if (o == null) { showMeter(); return }
-        panelAuto.visibility = if (o == "ev") View.GONE else View.VISIBLE
-        when (o) {
-            "focus" -> { panelAuto.isChecked = !s.focusManual; panelSlider.max = 100
-                panelSlider.progress = ((s.focusDiopters / (camera?.minFocusDiopters ?: 1f).coerceAtLeast(0.001f)) * 100).roundToInt()
-                panelLabel.text = "Focus: " + (if (s.focusManual) focusText(s.focusDiopters) else "auto") + "  (left = far, right = near)" }
-            "wb" -> { panelAuto.isChecked = s.awbMode == android.hardware.camera2.CameraMetadata.CONTROL_AWB_MODE_AUTO
-                panelSlider.max = (awbPresets.size - 1).coerceAtLeast(0)
-                panelSlider.progress = awbPresets.indexOfFirst { it.first == s.awbMode }.coerceAtLeast(0)
-                panelLabel.text = "White balance: " + wbText(s.awbMode) }
-            "iso" -> { panelAuto.isChecked = !s.isoManual; panelSlider.max = isoSteps.size - 1
-                panelSlider.progress = isoSteps.indexOf(s.iso).coerceAtLeast(0)
-                panelLabel.text = "ISO: " + if (s.isoManual) "${s.iso}" else "auto" }
-            "shutter" -> { panelAuto.isChecked = !s.shutterManual; panelSlider.max = shutterSteps.size - 1
-                panelSlider.progress = shutterSteps.indexOf(s.shutterNs).coerceAtLeast(0)
-                panelLabel.text = "Shutter: " + if (s.shutterManual) CaptureSettings.shutterText(s.shutterNs) else "auto" }
-            "ev" -> { panelSlider.max = evRange.last - evRange.first; panelSlider.progress = s.evThirds - evRange.first
-                panelLabel.text = if (s.isoManual && s.shutterManual) "EV compensation: not used in full manual"
-                    else "EV compensation: " + CaptureSettings.evText(s.ev.toDouble()) }
+        status.maxLines = if (o == null) 3 else 1      // room for the dial
+        if (o != null) {
+            panelAuto.visibility = if (o == "ev") View.GONE else View.VISIBLE
+            when (o) {
+                "focus" -> { panelAuto.isChecked = !s.focusManual; panelLabel.text = "Focus distance" }
+                "wb" -> { panelAuto.isChecked = s.awbMode == android.hardware.camera2.CameraMetadata.CONTROL_AWB_MODE_AUTO
+                    panelLabel.text = "White balance" }
+                "iso" -> { panelAuto.isChecked = !s.isoManual; panelLabel.text = "ISO" }
+                "shutter" -> { panelAuto.isChecked = !s.shutterManual; panelLabel.text = "Shutter speed" }
+                "ev" -> panelLabel.text = if (s.isoManual && s.shutterManual) "Exposure compensation (not used in manual)"
+                    else "Exposure compensation"
+            }
+            syncDial()
         }
-        showMeter()
+        showMeter(force = true)
     }
 
-    /** Live exposure readout: what the next shot will use, and how far that is from auto. */
-    private fun showMeter() {
+    /**
+     * Live exposure readout, like a viewfinder: the ISO and shutter the next shot will use, and
+     * the exposure scale's marker at its offset from auto exposure.
+     */
+    private fun showMeter(force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - lastMeterUi < 200) return
+        if (!force && now - lastMeterUi < 150) return
         lastMeterUi = now
         val cam = camera ?: return
         val s = settings
+        val flash = if (s.flash) "  ⚡" else ""
         if (s.autoExposure) {
-            meter.text = "Auto exposure  " + CaptureSettings.evText(s.ev.toDouble()) + " EV" + if (s.flash) "  · flash" else ""
+            val iso = cam.liveIso; val ns = cam.liveExposureNs
+            meter.text = if (iso != null && ns != null) "ISO $iso  ${CaptureSettings.shutterText(ns)}$flash" else "Metering…"
+            meterScale.ev = s.ev
             return
         }
-        val p = runCatching { cam.plan(s) }.getOrNull() ?: run { meter.text = "Metering…"; return }
-        meter.text = "ISO ${p.first}  ${CaptureSettings.shutterText(p.second!!)}  " +
-            CaptureSettings.evText(p.third.toDouble()) + " EV vs auto" + if (s.flash) "  · flash (full power)" else ""
+        val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
+        meter.text = "ISO ${p.first}  ${CaptureSettings.shutterText(p.second!!)}$flash"
+        meterScale.ev = p.third
     }
 
     /** Darkroom count and the last-shot thumbnail, from the negative store (read on Lab.io). */
