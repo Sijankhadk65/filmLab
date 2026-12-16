@@ -5,23 +5,17 @@
     android:background="#0E0D0C"
     android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/title"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="16dp"
-        android:paddingEnd="16dp"
-        android:text="Darkroom"
-        android:textColor="#F3E9D8"
-        android:textSize="22sp" />
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="4dp">
 
-    <TextView
-        android:id="@+id/subtitle"
-        style="@style/Label"
-        android:layout_marginTop="2dp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp" />
+        <TextView android:id="@+id/back" style="@style/HeaderBack" />
+        <TextView android:id="@+id/title" style="@style/HeaderTitle" android:text="Darkroom" />
+        <TextView android:id="@+id/subtitle" style="@style/HeaderNote" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/jobBanner"
@@ -29,32 +23,35 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="16dp"
-        android:paddingTop="8dp"
         android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <TextView
             android:id="@+id/jobText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#E8DCC8"
-            android:textSize="13sp" />
+            android:layout_marginBottom="6dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="#B8AC98"
+            android:textSize="11sp" />
 
         <ProgressBar
             android:id="@+id/jobProgress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:max="1000" />
+            style="@style/ThinProgress"
+            android:progressDrawable="@drawable/thin_progress" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
-        android:text="Nothing here yet. Shoot something, then come back to develop it."
-        android:textColor="#B8AC98"
+        android:gravity="center"
+        android:padding="32dp"
+        android:text="No shots yet"
+        android:textColor="#8A7F70"
+        android:textSize="12sp"
         android:visibility="gone" />
 
     <GridView
@@ -63,17 +60,19 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:horizontalSpacing="4dp"
+        android:horizontalSpacing="6dp"
+        android:listSelector="@android:color/transparent"
         android:numColumns="3"
-        android:padding="4dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp"
         android:stretchMode="columnWidth"
-        android:verticalSpacing="4dp" />
+        android:verticalSpacing="6dp" />
 
     <LinearLayout
         android:id="@+id/selectionBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#1D1A17"
+        android:layout_height="56dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
@@ -85,31 +84,15 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textColor="#F3E9D8"
-            android:textSize="15sp" />
+            android:textColor="#E8DCC8"
+            android:textSize="13sp" />
 
-        <Button
-            android:id="@+id/selectAll"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="All"
-            android:textColor="#E8DCC8" />
-
-        <Button
-            android:id="@+id/cancelSelection"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Cancel"
-            android:textColor="#E8DCC8" />
-
-        <Button
-            android:id="@+id/deleteSelection"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Delete"
+        <Button android:id="@+id/selectAll" style="@style/TextAction"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="All" />
+        <Button android:id="@+id/cancelSelection" style="@style/TextAction"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Cancel" />
+        <Button android:id="@+id/deleteSelection" style="@style/TextAction"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Delete"
             android:textColor="#E06A3A" />
     </LinearLayout>
 </LinearLayout>

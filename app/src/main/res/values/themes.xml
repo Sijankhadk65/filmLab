@@ -23,6 +23,46 @@
         <item name="android:letterSpacing">0.08</item>
         <item name="android:textSize">12sp</item>
     </style>
+    <!-- Screen header: a back chevron and a small caps title, like the camera captions. -->
+    <style name="HeaderBack">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:text">‹</item>
+        <item name="android:textColor">#E8DCC8</item>
+        <item name="android:textSize">30sp</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:contentDescription">Back</item>
+    </style>
+    <style name="HeaderTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.12</item>
+        <item name="android:textColor">#E8DCC8</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+    <style name="HeaderNote">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">16dp</item>
+        <item name="android:textColor">#8A7F70</item>
+        <item name="android:textSize">11sp</item>
+    </style>
+    <style name="ThinProgress">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">2dp</item>
+        <item name="android:max">1000</item>
+        <item name="android:progressDrawable">@drawable/thin_progress</item>
+        <item name="android:indeterminate">false</item>
+    </style>
+    <style name="TextAction" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:textColor">#E8DCC8</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.1</item>
+        <item name="android:minWidth">56dp</item>
+    </style>
     <style name="Label">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>

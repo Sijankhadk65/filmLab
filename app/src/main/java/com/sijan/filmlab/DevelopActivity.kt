@@ -7,11 +7,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.ProgressBar
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
@@ -30,11 +28,9 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private var entry: Negatives.Entry? = null
     private lateinit var title: TextView
     private lateinit var preview: ImageView
-    private lateinit var stockSpinner: Spinner
+    private lateinit var stockDial: DialView
     private lateinit var evBar: DialView
     private lateinit var grainBar: DialView
-    private lateinit var evLabel: TextView
-    private lateinit var grainLabel: TextView
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var developBtn: Button
@@ -48,23 +44,22 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         id = intent.getStringExtra(EXTRA_ID) ?: return finish()
         setContentView(R.layout.activity_develop)
         title = findViewById(R.id.title); preview = findViewById(R.id.preview)
-        stockSpinner = findViewById(R.id.stock)
+        stockDial = findViewById(R.id.stock)
+        findViewById<View>(R.id.back).setOnClickListener { finish() }
         evBar = findViewById(R.id.ev); grainBar = findViewById(R.id.grain)
-        evLabel = findViewById(R.id.evLabel); grainLabel = findViewById(R.id.grainLabel)
         progress = findViewById(R.id.progress); status = findViewById(R.id.status)
         developBtn = findViewById(R.id.develop)
 
-        stockSpinner.adapter = ArrayAdapter(this, R.layout.spinner_item, Lab.stocks.map { it.name }).also {
-            it.setDropDownViewResource(R.layout.spinner_item)
-        }
+        // Film stock dial: short names on the scale, the full name under the mark.
+        stockDial.setScale(Lab.stocks.size, 96f, { Lab.shortName(Lab.stocks[it].name) }, { true }, { Lab.stocks[it].name })
         // Start from the last settings used, on any negative.
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        Lab.stocks.indexOfFirst { it.id == prefs.getString("stock", null) }.takeIf { it >= 0 }?.let { stockSpinner.setSelection(it) }
+        Lab.stocks.indexOfFirst { it.id == prefs.getString("stock", null) }.takeIf { it >= 0 }?.let { stockDial.setValue(it) }
         // Exposure: -3..+3 EV in thirds. Grain: 0.5x..3.0x in tenths.
         evBar.setScale(19, 18f, { val t = it - 9; if (t % 3 == 0) (if (t > 0) "+${t / 3}" else "${t / 3}") else null },
             { (it - 9) % 3 == 0 }, { "%+.1f EV".format((it - 9) / 3f).replace("+0.0", "±0") })
         grainBar.setScale(26, 14f, { if (it % 5 == 0) "%.1f×".format(0.5f + it * 0.1f) else null },
-            { it % 5 == 0 }, { "%.1f×".format(0.5f + it * 0.1f) })
+            { it % 5 == 0 }, { "Grain %.1f×".format(0.5f + it * 0.1f) })
         evBar.setValue(prefs.getInt("ev", 9)); grainBar.setValue(prefs.getInt("grain", 5))
 
         developBtn.setOnClickListener { develop() }
@@ -105,19 +100,16 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     }
 
     private fun describe(e: Negatives.Entry): String {
-        val last = e.developed.lastOrNull() ?: return "Not developed yet. Pick a stock, EV and grain, then press Develop."
-        val name = Lab.stockName(last.stock)
-        val how = if (last.ev != null && last.grain != null) " at %+.1f EV, grain %.1f×".format(last.ev, last.grain) else ""
-        val more = if (e.developed.size > 1) " · developed ${e.developed.size} times" else ""
-        if (!e.hasNegative) return "Developed with $name$how$more. Its negative and DNG were deleted after developing. Tap the photo to open it full size."
-        return "Showing $name$how$more. Tap the photo to open it full size."
+        val last = e.developed.lastOrNull() ?: return "Negative · not developed"
+        val how = if (last.ev != null && last.grain != null) " · %+.1f EV · grain %.1f×".format(last.ev, last.grain) else ""
+        return Lab.stockShortName(last.stock) + how + " · tap to open"
     }
 
     private fun develop() {
-        val stock = Lab.stocks[stockSpinner.selectedItemPosition]
+        val stock = Lab.stocks[stockDial.value]
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putString("stock", stock.id).putInt("ev", evBar.value).putInt("grain", grainBar.value).apply()
-        if (!Lab.develop(id, stock, ev, grain)) status.text = "The darkroom is busy with another negative. Wait for it to finish."
+        if (!Lab.develop(id, stock, ev, grain)) status.text = "Busy with another shot"
     }
 
     private var developable = true
@@ -126,7 +118,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private fun setDevelopable(on: Boolean) {
         developable = on
         val vis = if (on) View.VISIBLE else View.GONE
-        listOf(stockSpinner, evLabel, evBar, grainLabel, grainBar, developBtn).forEach { it.visibility = vis }
+        listOf(stockDial, evBar, grainBar, developBtn).forEach { it.visibility = vis }
         developBtn.isEnabled = on && Lab.job == null
     }
 
@@ -136,8 +128,8 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         progress.visibility = if (job?.id == id) View.VISIBLE else View.INVISIBLE
         when {
             job == null -> {}
-            job.id == id -> { status.text = "${job.stock.name}: ${job.message}"; progress.progress = (job.progress * 1000).toInt() }
-            else -> status.text = "The darkroom is busy developing another negative (${(job.progress * 100).toInt()}%)."
+            job.id == id -> { status.text = "${Lab.shortName(job.stock.name)} · ${job.message}"; progress.progress = (job.progress * 1000).toInt() }
+            else -> status.text = "Developing another shot · ${(job.progress * 100).toInt()}%"
         }
     }
 
@@ -156,7 +148,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
             startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), "image/jpeg")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (e: ActivityNotFoundException) {
-            status.text = "No app to open the photo with."
+            status.text = "No app to open the photo"
         }
     }
 }

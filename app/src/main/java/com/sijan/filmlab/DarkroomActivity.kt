@@ -57,18 +57,26 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         override fun getItem(i: Int) = entries[i]
         override fun getItemId(i: Int) = i.toLong()
         override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
-            val v = convert ?: layoutInflater.inflate(R.layout.darkroom_tile, parent, false)
+            val v = convert ?: layoutInflater.inflate(R.layout.darkroom_tile, parent, false).also { it.clipToOutline = true }
             val e = entries[i]
             val img = v.findViewById<ImageView>(R.id.image)
             val colW = grid.columnWidth.takeIf { it > 0 } ?: (parent.width / 3)
             img.layoutParams = img.layoutParams.apply { height = colW * 4 / 3 }
             img.setImageBitmap(tile(e))
             val job = Lab.job
-            v.findViewById<TextView>(R.id.label).text = when {
-                job?.id == e.id -> "Developing %s… %d%%".format(job.stock.name, (job.progress * 100).toInt())
-                e.developed.isEmpty() -> Lab.dateText(e.taken) + "\nNot developed"
-                else -> Lab.dateText(e.taken) + "\n" + Lab.stockName(e.developed.last().stock)
+            // A tiny caption: the film it was developed with, or an orange dot for a negative.
+            val label = v.findViewById<TextView>(R.id.label)
+            val developing = job?.id == e.id
+            label.text = when {
+                developing -> "Developing %d%%".format((job!!.progress * 100).toInt())
+                e.developed.isEmpty() -> "Negative"
+                else -> Lab.stockShortName(e.developed.last().stock)
             }
+            label.setTextColor(if (developing) 0xFFE06A3A.toInt() else 0xFFE8DCC8.toInt())
+            val dot = if (e.developed.isEmpty() && !developing) getDrawable(R.drawable.dot)?.apply {
+                val d = (6 * resources.displayMetrics.density).toInt(); setBounds(0, 0, d, d)
+            } else null
+            label.setCompoundDrawables(dot, null, null, null)
             val on = e.id in selected
             v.findViewById<View>(R.id.selected).visibility = if (on) View.VISIBLE else View.GONE
             v.findViewById<View>(R.id.check).visibility = if (on) View.VISIBLE else View.GONE
@@ -89,6 +97,7 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         selectionBar = findViewById(R.id.selectionBar)
         selectionText = findViewById(R.id.selectionText)
         onBackPressedDispatcher.addCallback(this, exitSelection)
+        findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
 
         grid.adapter = adapter
         grid.setOnItemClickListener { _, _, i, _ ->
@@ -119,9 +128,8 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
             if (isDestroyed) return@fromIo
             entries = list
             val dev = list.count { it.developed.isNotEmpty() }
-            val mb = list.sumOf { it.bytes } / 1e6
-            subtitle.text = "%d picture%s · %d developed · %.0f MB of negatives"
-                .format(list.size, if (list.size == 1) "" else "s", dev, mb)
+            val shots = "${list.size} shot" + if (list.size == 1) "" else "s"
+            subtitle.text = if (list.isEmpty()) "" else if (dev == list.size) shots else "$shots · ${list.size - dev} to develop"
             empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             selected.retainAll(list.map { it.id }.toSet())
             selectionChanged()
@@ -187,7 +195,7 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
     private fun showJob(job: Lab.Job?) {
         if (job == null) { jobBanner.visibility = View.GONE; return }
         jobBanner.visibility = View.VISIBLE
-        jobText.text = "${job.stock.name}: ${job.message}"
+        jobText.text = "${Lab.shortName(job.stock.name)} · ${job.message}"
         jobProgress.progress = (job.progress * 1000).toInt()
     }
 

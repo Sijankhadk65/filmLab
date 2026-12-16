@@ -46,6 +46,19 @@ object Lab {
     /** Display name for a stock id, including stocks removed from stocks.json that old develops still record. */
     fun stockName(id: String) = stock(id)?.name ?: RETIRED_STOCKS[id] ?: id
 
+    /**
+     * Short name for dials and tiles: the film in the brackets plus its speed, e.g.
+     * "Colour Neg 400 (Portra, spectral)" → "Portra 400", "Slide 50 (Velvia-style)" → "Velvia 50".
+     */
+    fun shortName(name: String): String {
+        val m = Regex("""^(.*?)\s*\(([^,)]+)""").find(name) ?: return name
+        val brand = m.groupValues[2].removeSuffix("-style").trim()
+        val speed = m.groupValues[1].trim().split(" ").lastOrNull { it.any(Char::isDigit) } ?: return brand
+        return "$brand $speed"
+    }
+
+    fun stockShortName(id: String) = shortName(stockName(id))
+
     /** Hand-tuned stocks replaced by their _spectral versions (2026-12-16). */
     private val RETIRED_STOCKS = mapOf(
         "portra160" to "Colour Neg 160 (Portra-style)",

@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Rounded tile (clipped to tile_bg in code). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:background="@drawable/tile_bg">
 
     <!-- Height is set in code to 4:3 of the column width. -->
     <ImageView
         android:id="@+id/image"
         android:layout_width="match_parent"
         android:layout_height="160dp"
-        android:background="#1D1A17"
-        android:contentDescription="Negative"
+        android:contentDescription="Shot"
         android:scaleType="centerCrop" />
 
     <TextView
@@ -17,11 +18,19 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#B30E0D0C"
-        android:maxLines="2"
-        android:padding="5dp"
-        android:textColor="#F3E9D8"
-        android:textSize="11sp" />
+        android:background="@drawable/tile_scrim"
+        android:drawablePadding="5dp"
+        android:ellipsize="end"
+        android:gravity="center_vertical"
+        android:letterSpacing="0.08"
+        android:maxLines="1"
+        android:paddingStart="7dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="6dp"
+        android:textAllCaps="true"
+        android:textColor="#E8DCC8"
+        android:textSize="9sp" />
 
     <!-- Shown while the tile is selected for deleting. -->
     <View
@@ -33,15 +42,15 @@
 
     <TextView
         android:id="@+id/check"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
         android:layout_gravity="top|end"
         android:layout_margin="6dp"
-        android:background="@drawable/shutter"
+        android:background="@drawable/check"
         android:gravity="center"
         android:text="✓"
         android:textColor="#FFFFFF"
-        android:textSize="15sp"
+        android:textSize="12sp"
         android:textStyle="bold"
         android:visibility="gone" />
 </FrameLayout>
