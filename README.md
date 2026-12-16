@@ -44,12 +44,12 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 
 | id | look | RMS granularity |
 |---|---|---|
-| portra160 | softer, finer Portra | 9 (est.) |
-| portra400 | soft, warm colour negative | 11 |
-| portra800 | grainier, warmer Portra | 15 (est.) |
-| gold200 | warm, saturated consumer negative | 12 (est.) |
-| ultramax400 | like Gold, a bit less warm, more grain | 14 (est.) |
-| ektar100 | saturated, finest grain | 6 |
+| portra400_spectral | soft, warm colour negative (default) | 11 |
+| portra160_spectral | softer, finer Portra | 9 (est.) |
+| portra800_spectral | grainier, warmer Portra | 15 (est.) |
+| gold200_spectral | warm, saturated consumer negative | 12 (est.) |
+| ultramax400_spectral | like Gold, a bit less warm, more grain | 14 (est.) |
+| ektar100_spectral | saturated, finest grain (slowest to develop) | 6 |
 | cine800t | tungsten, strong red halation | 14 |
 | e100 | clean, slightly cool slide | 8 |
 | slide50 | contrasty, vivid slide | 8 |
@@ -58,8 +58,8 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 | trix400 | classic B&W | 17 |
 | delta3200 | heavy B&W grain | 30 |
 
-Each Kodak colour negative also has a `<id>_spectral` version (portra160, portra400,
-portra800, gold200, ultramax400, ektar100) built from measured Kodak data. See below.
+The `_spectral` colour negatives use measured Kodak data (see below). The others are still
+parametric (hand-tuned) until they get measured data.
 
 "est." means Kodak publishes only a Print Grain Index for that film, so the RMS value is
 an estimate. All sizes are in micrometres on a 36 mm frame, so you can add your own stock
@@ -67,8 +67,8 @@ by editing the JSON. The phone app and the desktop tool read the same file.
 
 ### Spectral stocks
 
-Most stocks are *parametric*: a hand-tuned 3x3 sensitivity matrix, one S-curve per layer
-and a generic paper. A stock with a `"spectral"` asset uses measured data instead:
+Parametric stocks use a hand-tuned 3x3 sensitivity matrix, one S-curve per layer and a
+generic paper. A stock with a `"spectral"` asset uses measured data instead:
 
 1. **Exposure:** the film's three spectral sensitivity curves, integrated against an
    sRGB-to-spectrum basis (Mallett and Yuksel 2019) lit by D55, give the layer exposures.
@@ -135,7 +135,7 @@ It's the same model, run on CPU in C with OpenMP, for your DNGs or any photo:
 
 ```bash
 pip install numpy opencv-python rawpy     # make_spectral.py also needs colour-science
-python desktop/filmsim.py PXL_20261216.dng --stock portra400 --ev 0.3
+python desktop/filmsim.py PXL_20261216.dng --stock portra400_spectral --ev 0.3
 python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
 ```
 

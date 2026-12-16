@@ -67,7 +67,7 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
             v.findViewById<TextView>(R.id.label).text = when {
                 job?.id == e.id -> "Developing %s… %d%%".format(job.stock.name, (job.progress * 100).toInt())
                 e.developed.isEmpty() -> Lab.dateText(e.taken) + "\nNot developed"
-                else -> Lab.dateText(e.taken) + "\n" + (Lab.stock(e.developed.last().stock)?.name ?: e.developed.last().stock)
+                else -> Lab.dateText(e.taken) + "\n" + Lab.stockName(e.developed.last().stock)
             }
             val on = e.id in selected
             v.findViewById<View>(R.id.selected).visibility = if (on) View.VISIBLE else View.GONE

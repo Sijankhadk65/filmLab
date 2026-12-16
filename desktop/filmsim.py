@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FilmLab desktop: same film model as the Android app, for DNGs on your laptop.
 
-    python filmsim.py PXL_123.dng --stock portra400 --ev 0 -o out.jpg
+    python filmsim.py PXL_123.dng --stock portra400_spectral --ev 0 -o out.jpg
     python filmsim.py photo.jpg --stock trix400          # sRGB input also works
 
 Pipeline (identical to the phone):
@@ -196,7 +196,7 @@ def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("input")
-    ap.add_argument("--stock", default="portra400")
+    ap.add_argument("--stock", default="portra400_spectral")
     ap.add_argument("--ev", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--frame-px", type=int, help="width of the full 36mm frame in px if input is a crop")

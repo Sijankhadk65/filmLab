@@ -43,6 +43,19 @@ object Lab {
 
     fun stock(id: String) = stocks.firstOrNull { it.id == id }
 
+    /** Display name for a stock id, including stocks removed from stocks.json that old develops still record. */
+    fun stockName(id: String) = stock(id)?.name ?: RETIRED_STOCKS[id] ?: id
+
+    /** Hand-tuned stocks replaced by their _spectral versions on 2026-12-16. */
+    private val RETIRED_STOCKS = mapOf(
+        "portra160" to "Colour Neg 160 (Portra-style)",
+        "portra400" to "Colour Neg 400 (Portra-style)",
+        "portra800" to "Colour Neg 800 (Portra-style)",
+        "gold200" to "Colour Neg 200 (Gold-style)",
+        "ultramax400" to "Colour Neg 400 (UltraMax-style)",
+        "ektar100" to "Colour Neg 100 (Ektar-style)",
+    )
+
     /** Runs [work] on [io], then [then] with its result on the main thread. */
     fun <T> fromIo(work: (Negatives) -> T, then: (T) -> Unit) {
         io.execute { val r = work(negatives); main.post { then(r) } }

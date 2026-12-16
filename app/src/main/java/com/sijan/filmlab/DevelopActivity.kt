@@ -114,7 +114,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
 
     private fun describe(e: Negatives.Entry): String {
         val last = e.developed.lastOrNull() ?: return "Not developed yet. Pick a stock, EV and grain, then press Develop."
-        val name = Lab.stock(last.stock)?.name ?: last.stock
+        val name = Lab.stockName(last.stock)
         val how = if (last.ev != null && last.grain != null) " at %+.1f EV, grain %.1f×".format(last.ev, last.grain) else ""
         val more = if (e.developed.size > 1) " · developed ${e.developed.size} times" else ""
         if (!e.hasNegative) return "Developed with $name$how$more. Its negative and DNG were deleted after developing. Tap the photo to open it full size."
