@@ -167,13 +167,20 @@ class Model:
         return self.print_linear(self.negative(np.log10(e)))
 
 
+def illuminant(colour, name):
+    """spektrafilm standard_illuminant names: CIE illuminants, plus T = incandescent (tungsten)."""
+    if name == "T":
+        return colour.SDS_LIGHT_SOURCES["Incandescent"]
+    return colour.SDS_ILLUMINANTS[name]
+
+
 def build(film, paper, heat_filter, tint=(0.0, 0.0, 0.0), filters_my=None):
     import colour
 
     fd, pd = film["data"], paper["data"]
 
     # 1. exposure: Mallett 2019 basis lit by the film's reference illuminant
-    ref = norm_mean(resample(colour.SDS_ILLUMINANTS[film["info"]["reference_illuminant"]]))
+    ref = norm_mean(resample(illuminant(colour, film["info"]["reference_illuminant"])))
     basis = resample(colour.recovery.MSDS_BASIS_FUNCTIONS_sRGB_MALLETT2019)
     sens = 10.0 ** arr(fd["log_sensitivity"])
     a = (basis * ref[:, None]).T @ sens                    # rgb x layer
@@ -195,7 +202,7 @@ def build(film, paper, heat_filter, tint=(0.0, 0.0, 0.0), filters_my=None):
 
     # 4. view: D50 x CMFs -> XYZ (Y of the illuminant = 1) -> CAT02 -> linear sRGB
     cmfs = resample(colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"])
-    view_ill = norm_mean(resample(colour.SDS_ILLUMINANTS[paper["info"]["viewing_illuminant"]]))
+    view_ill = norm_mean(resample(illuminant(colour, paper["info"]["viewing_illuminant"])))
     xyz_w = (view_ill @ cmfs) / (view_ill @ cmfs[:, 1])
     srgb = colour.RGB_COLOURSPACES["sRGB"]
     cat = colour.adaptation.matrix_chromatic_adaptation_VonKries(

@@ -50,7 +50,7 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 | gold200_spectral | warm, saturated consumer negative | 12 (est.) |
 | ultramax400_spectral | like Gold, a bit less warm, more grain | 14 (est.) |
 | ektar100_spectral | saturated, finest grain (slowest to develop) | 6 |
-| cine800t | tungsten, strong red halation | 14 |
+| cine800t_spectral | Vision3 500T without remjet: tungsten, strong red halation | 14 |
 | e100 | clean, slightly cool slide | 8 |
 | slide50 | contrasty, vivid slide | 8 |
 | tmax100 | very fine, even B&W | 8 |
@@ -58,7 +58,7 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 | trix400 | classic B&W | 17 |
 | delta3200 | heavy B&W grain | 30 |
 
-The `_spectral` colour negatives use measured Kodak data (see below). The others are still
+The `_spectral` stocks use measured Kodak data (see below). The others are still
 parametric (hand-tuned) until they get measured data.
 
 "est." means Kodak publishes only a Print Grain Index for that film, so the RMS value is
@@ -84,8 +84,8 @@ generic paper. A stock with a `"spectral"` asset uses measured data instead:
    CIE 1931 observer give the final sRGB.
 
 `desktop/make_spectral.py` bakes this from [spektrafilm](https://github.com/andreavolpato/spektrafilm)
-profiles (Kodak Portra 160/400/800, Gold 200, UltraMax 400 and Ektar 100, all printed on
-Portra Endura paper) into
+profiles (Kodak Portra 160/400/800, Gold 200, UltraMax 400, Ektar 100, and Vision3 500T
+for CineStill 800T, all printed on Portra Endura paper) into
 `app/src/main/assets/spectral/*.json`, so the phone only does per-pixel sums. That data is
 by Andrea Volpato under **CC BY-SA 4.0** (see `assets/spectral/LICENSE-spektrafilm.txt`;
 each asset's `license` field lists the changes). It stays CC BY-SA if you redistribute it.
