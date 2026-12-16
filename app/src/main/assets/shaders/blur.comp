@@ -1,0 +1,23 @@
+#version 310 es
+// Separable Gaussian (used for halation spread and enlarger-lens softness).
+precision highp float; precision highp int; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uSrc;
+layout(rgba16f, binding = 1) writeonly uniform image2D uDst;
+uniform ivec2 uSize, uDir;
+uniform float uSigma;
+uniform int uRadius;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec4 acc = vec4(0.0); float wsum = 0.0;
+    float k = -0.5 / (uSigma * uSigma);
+    for (int i = -uRadius; i <= uRadius; i++) {
+        ivec2 q = clamp(p + uDir * i, ivec2(0), uSize - 1);
+        float w = exp(float(i * i) * k);
+        acc += w * imageLoad(uSrc, q); wsum += w;
+    }
+    imageStore(uDst, p, acc / wsum);
+}

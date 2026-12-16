@@ -1,0 +1,29 @@
+#version 310 es
+// Pass 6: print the negative onto paper, scan levels, sRGB encode.
+precision highp float; precision highp int; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uTrans;
+layout(rgba8, binding = 1) writeonly uniform image2D uOut;
+uniform ivec2 uSize;
+uniform int uLayers;
+uniform float uPDmax, uPSlope, uSaturation;
+uniform vec3 uC, uBlackLvl, uWhiteLvl;
+
+vec3 srgb(vec3 v) {
+    return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), v));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec3 T = imageLoad(uTrans, p).rgb;
+    if (uLayers == 1) T = vec3(T.x);
+    vec3 Dneg = -log2(max(T, vec3(1.0 / 512.0))) * 0.30103;
+    vec3 Dp = uPDmax / (1.0 + exp(-uPSlope * (-Dneg - uC)));
+    vec3 v = exp2(-Dp * 3.321928);
+    v = (v - uBlackLvl) / (uWhiteLvl - uBlackLvl);
+    float lum = dot(v, vec3(0.2126, 0.7152, 0.0722));
+    v = clamp(vec3(lum) + uSaturation * (v - vec3(lum)), 0.0, 1.0);
+    imageStore(uOut, p, vec4(srgb(v), 1.0));
+}

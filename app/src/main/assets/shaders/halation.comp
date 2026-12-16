@@ -1,0 +1,21 @@
+#version 310 es
+// Pass 3: 4x downsample of highlights that will scatter off the film base.
+precision highp float; precision highp int; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uLinear;
+layout(rgba16f, binding = 1) writeonly uniform image2D uQuarter;
+uniform ivec2 uSize, uQSize;
+uniform float uExpScale, uThreshold;
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= uQSize.x || q.y >= uQSize.y) return;
+    float acc = 0.0;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+        ivec2 p = min(q * 4 + ivec2(i, j), uSize - 1);
+        vec3 c = imageLoad(uLinear, p).rgb * uExpScale;
+        acc += dot(c, vec3(0.2126, 0.7152, 0.0722));
+    }
+    imageStore(uQuarter, q, vec4(max(acc / 16.0 - uThreshold, 0.0), 0.0, 0.0, 1.0));
+}

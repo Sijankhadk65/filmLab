@@ -1,0 +1,54 @@
+{
+  "_doc": "Physical film-stock models. All sizes are in micrometres on a 36 mm wide frame, so the look is resolution independent. sens = 3x3 spectral sensitivity of the emulsion layers (rows: red-, green-, blue-sensitive layer; cols: linear sRGB R,G,B). neg_* = negative characteristic (H&D) curve per layer: max developed density and mid-tone gamma. rms_granularity = published diffuse RMS granularity (x1000, 48 um aperture, D=1); the mean grain radius is solved from it with the Boolean-model variance formula, so each stock's grain matches the real film's measured granularity. layer_grain = per-layer radius multiplier. grain_spread = log-normal size spread. optics_um = enlarger/scanner lens blur (sigma). print_* = paper/print stock curve. tint = colour balance of the print in stops (R,G,B). halation = light bouncing back from the film base into the red layer.",
+  "frame_width_um": 36000,
+  "stocks": [
+    {
+      "id": "portra400", "name": "Colour Neg 400 (Portra-style)", "type": "color",
+      "sens": [[0.86, 0.12, 0.02], [0.07, 0.84, 0.09], [0.02, 0.14, 0.84]],
+      "neg_dmax": [1.45, 1.45, 1.45], "neg_gamma": [0.58, 0.60, 0.62], "fog": 0.06,
+      "rms_granularity": 11, "layer_grain": [1.0, 0.95, 1.25], "grain_spread": 0.45, "optics_um": 4.5,
+      "print_dmax": 2.2, "print_gamma": 1.9, "tint": [0.04, 0.0, -0.06], "saturation": 0.92,
+      "halation": {"strength": 0.06, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 0.35, 0.15]}
+    },
+    {
+      "id": "ektar100", "name": "Colour Neg 100 (Ektar-style)", "type": "color",
+      "sens": [[0.95, 0.05, 0.0], [0.03, 0.93, 0.04], [0.0, 0.06, 0.94]],
+      "neg_dmax": [1.5, 1.5, 1.5], "neg_gamma": [0.66, 0.66, 0.68], "fog": 0.05,
+      "rms_granularity": 6, "layer_grain": [1.0, 0.95, 1.2], "grain_spread": 0.40, "optics_um": 3.5,
+      "print_dmax": 2.3, "print_gamma": 2.0, "tint": [0.02, 0.0, -0.02], "saturation": 1.18,
+      "halation": {"strength": 0.04, "radius_um": 160, "threshold": 2.2, "tint": [1.0, 0.3, 0.1]}
+    },
+    {
+      "id": "cine800t", "name": "Cine 800T (CineStill-style)", "type": "color",
+      "sens": [[0.84, 0.14, 0.02], [0.06, 0.86, 0.08], [0.02, 0.12, 0.86]],
+      "neg_dmax": [1.4, 1.4, 1.4], "neg_gamma": [0.60, 0.62, 0.62], "fog": 0.08,
+      "rms_granularity": 14, "layer_grain": [1.0, 0.95, 1.3], "grain_spread": 0.50, "optics_um": 5.0,
+      "print_dmax": 2.2, "print_gamma": 1.95, "tint": [-0.12, 0.0, 0.18], "saturation": 1.0,
+      "halation": {"strength": 0.35, "radius_um": 260, "threshold": 1.2, "tint": [1.0, 0.18, 0.05]}
+    },
+    {
+      "id": "slide50", "name": "Slide 50 (Velvia-style)", "type": "color",
+      "sens": [[1.08, -0.06, -0.02], [-0.04, 1.08, -0.04], [-0.02, -0.08, 1.10]],
+      "neg_dmax": [1.5, 1.5, 1.5], "neg_gamma": [0.72, 0.72, 0.74], "fog": 0.04,
+      "rms_granularity": 8, "layer_grain": [1.0, 0.95, 1.15], "grain_spread": 0.40, "optics_um": 3.0,
+      "print_dmax": 2.4, "print_gamma": 2.15, "tint": [0.0, 0.03, 0.0], "saturation": 1.3,
+      "halation": {"strength": 0.03, "radius_um": 150, "threshold": 2.5, "tint": [1.0, 0.3, 0.1]}
+    },
+    {
+      "id": "trix400", "name": "B&W 400 (Tri-X-style)", "type": "bw",
+      "sens": [[0.30, 0.56, 0.14], [0.30, 0.56, 0.14], [0.30, 0.56, 0.14]],
+      "neg_dmax": [1.6, 1.6, 1.6], "neg_gamma": [0.68, 0.68, 0.68], "fog": 0.08,
+      "rms_granularity": 17, "layer_grain": [1, 1, 1], "grain_spread": 0.50, "optics_um": 4.5,
+      "print_dmax": 2.3, "print_gamma": 2.3, "tint": [0.0, 0.0, 0.0], "saturation": 0.0,
+      "halation": {"strength": 0.04, "radius_um": 160, "threshold": 2.2, "tint": [1.0, 1.0, 1.0]}
+    },
+    {
+      "id": "delta3200", "name": "B&W 3200 (Delta-style)", "type": "bw",
+      "sens": [[0.33, 0.52, 0.15], [0.33, 0.52, 0.15], [0.33, 0.52, 0.15]],
+      "neg_dmax": [1.4, 1.4, 1.4], "neg_gamma": [0.55, 0.55, 0.55], "fog": 0.14,
+      "rms_granularity": 30, "layer_grain": [1, 1, 1], "grain_spread": 0.55, "optics_um": 5.0,
+      "print_dmax": 2.2, "print_gamma": 2.2, "tint": [0.0, 0.0, 0.0], "saturation": 0.0,
+      "halation": {"strength": 0.05, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 1.0, 1.0]}
+    }
+  ]
+}

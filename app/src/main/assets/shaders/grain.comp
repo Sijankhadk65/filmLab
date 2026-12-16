@@ -1,0 +1,94 @@
+#version 310 es
+// Pass 5: the silver. Boolean (Poisson disk) grain model, one pixel per thread.
+// Twin of desktop/grain.c - keep them identical.
+//
+// Grain centres are a Poisson process with intensity lambda = D ln10 / (pi E[r^2]),
+// so the expected transmittance is exactly 10^-D (Nutting). The plane is split into
+// cells; each cell's grains come from a hash of its coordinates, so every one of the
+// billions of grains in the frame exists deterministically without being stored.
+// Grains bigger than the 8x8 sub-pixel grid are rasterised exactly (overlaps handled);
+// grains smaller than it add their clipped area to a Poisson mean-field term.
+precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D uDensity;
+layout(rgba16f, binding = 1) writeonly uniform image2D uTrans;
+
+uniform ivec2 uSize, uOffset;
+uniform int uLayers;
+uniform vec3 uMlog, uSlog, uRmax, uLamScale;
+uniform uvec3 uSeed;
+
+const float SMALL_R = 0.1875;
+
+uint pcg(uint v) {
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+float u01(inout uint st) { st = pcg(st); return float(st >> 8u) * (1.0 / 16777216.0); }
+uint cellSeed(int cx, int cy, uint ls) { return pcg((uint(cx) * 0x8da6b343u) ^ pcg((uint(cy) * 0xd8163841u) ^ ls)); }
+int poisson(float m, inout uint st) {
+    float L = exp(-m), p = 1.0; int k = 0;
+    do { k++; p *= u01(st); } while (p > L && k < 64);
+    return k - 1;
+}
+
+float layerT(ivec2 pix, int l) {
+    float mlog = uMlog[l], slog = uSlog[l], rmax = uRmax[l], lamScale = uLamScale[l];
+    uint seed = uSeed[l];
+    float delta = rmax;
+    float x = float(pix.x), y = float(pix.y);
+    uint m0 = 0u, m1 = 0u;
+    float small = 0.0;
+    int cx0 = int(floor((x - rmax) / delta)), cx1 = int(floor((x + 1.0 + rmax) / delta));
+    int cy0 = int(floor((y - rmax) / delta)), cy1 = int(floor((y + 1.0 + rmax) / delta));
+    for (int cy = cy0; cy <= cy1; cy++) {
+        int py = clamp(int((float(cy) + 0.5) * delta), 0, uSize.y - 1);
+        for (int cx = cx0; cx <= cx1; cx++) {
+            int px = clamp(int((float(cx) + 0.5) * delta), 0, uSize.x - 1);
+            float mean = texelFetch(uDensity, ivec2(px, py), 0)[l] * lamScale * delta * delta;
+            if (mean <= 1e-4) continue;
+            uint st = cellSeed(cx, cy, seed);
+            int n = poisson(mean, st);
+            for (int i = 0; i < n; i++) {
+                float gx = (float(cx) + u01(st)) * delta - x;
+                float gy = (float(cy) + u01(st)) * delta - y;
+                float nrm = (u01(st) + u01(st) + u01(st) - 1.5) * 2.0;
+                float r = exp(mlog + slog * nrm);
+                if (gx + r < 0.0 || gx - r > 1.0 || gy + r < 0.0 || gy - r > 1.0) continue;
+                if (r < SMALL_R) {
+                    float ox = min(gx + r, 1.0) - max(gx - r, 0.0);
+                    float oy = min(gy + r, 1.0) - max(gy - r, 0.0);
+                    small += 0.785398163 * ox * oy;
+                    continue;
+                }
+                int j0 = max(int(ceil((gy - r) * 8.0 - 0.5)), 0);
+                int j1 = min(int(floor((gy + r) * 8.0 - 0.5)), 7);
+                for (int j = j0; j <= j1; j++) {
+                    float dy = (float(j) + 0.5) * 0.125 - gy;
+                    float hw2 = r * r - dy * dy;
+                    if (hw2 < 0.0) continue;
+                    float hw = sqrt(hw2);
+                    int i0 = max(int(ceil((gx - hw) * 8.0 - 0.5)), 0);
+                    int i1 = min(int(floor((gx + hw) * 8.0 - 0.5)), 7);
+                    if (i0 > i1) continue;
+                    uint bits = ((1u << uint(i1 - i0 + 1)) - 1u) << uint(i0);
+                    if (j < 4) m0 |= bits << uint((j & 3) * 8); else m1 |= bits << uint((j & 3) * 8);
+                }
+            }
+        }
+    }
+    float cov = float(bitCount(m0) + bitCount(m1)) / 64.0;
+    return (1.0 - cov) * exp(-small);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + uOffset;
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec3 T;
+    T.x = layerT(p, 0);
+    if (uLayers == 1) T = vec3(T.x);
+    else { T.y = layerT(p, 1); T.z = layerT(p, 2); }
+    imageStore(uTrans, p, vec4(T, 1.0));
+}

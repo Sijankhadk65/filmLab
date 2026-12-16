@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FilmLab" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0E0D0C</item>
+        <item name="android:navigationBarColor">#0E0D0C</item>
+        <item name="colorAccent">#E06A3A</item>
+        <item name="colorPrimary">#E06A3A</item>
+    </style>
+    <style name="Label">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textColor">#B8AC98</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+</resources>

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""FilmLab desktop: same film model as the Android app, for DNGs on your laptop.
+
+    python filmsim.py PXL_123.dng --stock portra400 --ev 0 -o out.jpg
+    python filmsim.py photo.jpg --stock trix400          # sRGB input also works
+
+Pipeline (identical to the phone):
+  RAW -> linear scene RGB -> meter -> halation -> emulsion layer exposure
+  -> H&D curve (density) -> Poisson grain field (Boolean model, 8x8 subpixel)
+  -> enlarger optics blur -> print paper curve -> scan levels -> sRGB
+"""
+import argparse, ctypes, json, math, os, subprocess, sys, time
+import numpy as np
+import cv2
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STOCKS = os.path.join(HERE, "stocks.json")
+if not os.path.exists(STOCKS):
+    STOCKS = os.path.join(HERE, "..", "app", "src", "main", "assets", "stocks.json")
+LN10 = math.log(10.0)
+LOG_MID = math.log10(0.18)
+
+
+def load_lib():
+    so = os.path.join(HERE, "libgrain.so")
+    src = os.path.join(HERE, "grain.c")
+    if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+        subprocess.check_call(["gcc", "-O3", "-march=native", "-ffast-math", "-fopenmp",
+                               "-shared", "-fPIC", src, "-o", so, "-lm"])
+    lib = ctypes.CDLL(so)
+    lib.grain_layer.restype = ctypes.c_double
+    lib.grain_layer.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                                ctypes.c_float, ctypes.c_float, ctypes.c_uint32]
+    return lib
+
+
+def grain_mu_um(rms, spread):
+    """Mean grain radius (um) that gives the published RMS granularity.
+    Boolean model, mean-field: sigma_D = log10(e) * sqrt(D ln10 E[a^2] / (E[a] A)),
+    with D = 1, A = 48 um circular aperture, log-normal radii (E[a^2]/E[a] = pi mu^2 e^(5 s^2))."""
+    s2 = math.log(1 + spread * spread)
+    A = math.pi * 24.0 ** 2
+    k = 0.4342945 * math.sqrt(LN10 * math.pi * math.exp(5 * s2) / A)
+    return (rms / 1000.0) / k
+
+
+def logistic(x):
+    return 1.0 / (1.0 + np.exp(-x))
+
+
+# ---------------------------------------------------------------- input
+def read_linear(path):
+    if path.lower().endswith((".dng", ".nef", ".cr2", ".arw", ".raf", ".rw2")):
+        import rawpy
+        with rawpy.imread(path) as raw:
+            rgb = raw.postprocess(gamma=(1, 1), no_auto_bright=True, output_bps=16,
+                                  use_camera_wb=True, output_color=rawpy.ColorSpace.sRGB,
+                                  demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD)
+        return rgb.astype(np.float32) / 65535.0
+    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32)
+    img /= 65535.0 if img.max() > 255 else 255.0
+    return np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def meter(lin, ev):
+    """Centre-weighted log-average metering, like a lab scanner's auto exposure."""
+    h, w, _ = lin.shape
+    c = lin[int(h * .2):int(h * .8):4, int(w * .2):int(w * .8):4]
+    lum = c @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    key = math.exp(float(np.mean(np.log(lum + 1e-4))))
+    return 0.18 / max(key, 1e-4) * 2.0 ** ev
+
+
+# ---------------------------------------------------------------- print fit
+def print_fit(stock):
+    """Per layer, find the paper offset so a neutral 18% grey prints as 18% grey
+    (times the stock's tint) after scan levels: what a lab colour-timer does."""
+    pd, pg = stock["print_dmax"], stock["print_gamma"]
+    ps = 4.0 * pg / pd
+    fog = stock["fog"]
+    sens = np.array(stock["sens"], np.float64)
+    res = []
+    for l in range(3):
+        dmax, g = stock["neg_dmax"][l], stock["neg_gamma"][l]
+        slope = 4.0 * g / dmax
+        e_mid = 0.18 * sens[l].sum()
+        d_mid = fog + dmax * logistic(slope * (math.log10(e_mid) - LOG_MID))
+
+        def out(D, c):
+            return 10.0 ** (-pd * logistic(ps * (-D - c)))
+
+        target = 0.18 * 2.0 ** stock["tint"][l]
+        lo, hi = -1.5, 0.5
+        for _ in range(80):
+            c = 0.5 * (lo + hi)
+            blk, wht = out(fog, c), out(fog + dmax, c)
+            v = (out(d_mid, c) - blk) / (wht - blk)
+            if v > target: hi = c   # larger c -> brighter? check monotonic below
+            else: lo = c
+        c = 0.5 * (lo + hi)
+        res.append((c, out(fog, c), out(fog + dmax, c)))
+    return ps, res
+
+
+# ---------------------------------------------------------------- pipeline
+def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None, grain_scale=1.0):
+    lib = lib or load_lib()
+    h, w, _ = lin.shape
+    um_per_px = 36000.0 / (frame_px or w)   # frame_px: treat input as a crop of a wider frame
+    t0 = time.time()
+    k = meter(lin, ev)
+    E = lin * k
+
+    # halation: bright highlights scatter off the film base back into the red layer
+    hal = stock["halation"]
+    if hal["strength"] > 0:
+        q = cv2.resize(E, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+        hl = np.maximum(q @ np.array([0.2126, 0.7152, 0.0722], np.float32) - hal["threshold"], 0)
+        sig = hal["radius_um"] / um_per_px / 4.0
+        hl = cv2.GaussianBlur(hl, (0, 0), sig)
+        hl = cv2.resize(hl, (w, h), interpolation=cv2.INTER_LINEAR)
+        E = E + hal["strength"] * hl[..., None] * np.array(hal["tint"], np.float32)
+
+    # emulsion layers -> characteristic curve -> density
+    sens = np.array(stock["sens"], np.float32)
+    LE = np.log10(np.maximum(E @ sens.T, 1e-6))
+    dmax = np.array(stock["neg_dmax"], np.float32)
+    slope = 4.0 * np.array(stock["neg_gamma"], np.float32) / dmax
+    D = (stock["fog"] + dmax * logistic(slope * (LE - LOG_MID))).astype(np.float32)
+
+    # grain
+    layers = 1 if stock["type"] == "bw" else 3
+    T = np.empty_like(D)
+    grains = 0.0
+    for l in range(layers):
+        sp = stock["grain_spread"]
+        mu = grain_mu_um(stock["rms_granularity"], sp) * stock["layer_grain"][l] * grain_scale / um_per_px
+        Dl = np.ascontiguousarray(D[..., l])
+        Tl = np.empty_like(Dl)
+        lib.grain_layer(Dl.ctypes.data, w, h, Tl.ctypes.data, mu, sp, seed + 7919 * l)
+        T[..., l] = Tl
+        grains += float(Dl.sum()) * LN10 / (math.pi * mu * mu * (1 + sp * sp))
+    if layers == 1:
+        T[..., 1] = T[..., 2] = T[..., 0]
+
+    # enlarger / scanner optics
+    T = cv2.GaussianBlur(T, (0, 0), stock["optics_um"] / um_per_px)
+
+    # print
+    ps, fit = print_fit(stock)
+    Dn = -np.log10(np.maximum(T, 1.0 / 512))
+    out = np.empty_like(Dn)
+    for l in range(3):
+        c, blk, wht = fit[l]
+        v = 10.0 ** (-stock["print_dmax"] * logistic(ps * (-Dn[..., l] - c)))
+        out[..., l] = (v - blk) / (wht - blk)
+    lum = out @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    out = lum[..., None] + stock["saturation"] * (out - lum[..., None])
+    out = np.clip(out, 0, 1)
+    srgb = np.where(out <= 0.0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - 0.055)
+    if verbose:
+        print(f"  {stock['id']}: {w}x{h}, {grains/1e9:.2f} billion grains, {time.time()-t0:.1f}s")
+    return (srgb * 255 + 0.5).astype(np.uint8), grains
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("input")
+    ap.add_argument("--stock", default="portra400")
+    ap.add_argument("--ev", type=float, default=0.0)
+    ap.add_argument("--seed", type=int, default=1234)
+    ap.add_argument("--frame-px", type=int, help="width of the full 36mm frame in px if input is a crop")
+    ap.add_argument("--grain", type=float, default=1.0, help="grain size multiplier")
+    ap.add_argument("-o", "--output")
+    a = ap.parse_args()
+    stocks = {s["id"]: s for s in json.load(open(STOCKS))["stocks"]}
+    if a.stock not in stocks:
+        sys.exit("stocks: " + ", ".join(stocks))
+    img, _ = develop(read_linear(a.input), stocks[a.stock], a.ev, a.seed, frame_px=a.frame_px, grain_scale=a.grain)
+    out = a.output or os.path.splitext(a.input)[0] + f"_{a.stock}.jpg"
+    cv2.imwrite(out, cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+    print("saved", out)
+
+
+if __name__ == "__main__":
+    main()

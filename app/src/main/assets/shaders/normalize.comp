@@ -1,0 +1,34 @@
+#version 310 es
+// Pass 1: raw Bayer counts -> normalised, white-balanced, shading-corrected mosaic.
+precision highp float; precision highp int;
+precision highp usampler2D; precision highp sampler2D; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform usampler2D uRaw;      // R16UI sensor counts
+layout(binding = 1) uniform sampler2D uShading;   // RGBA16F lens-shading gains [R, Geven, Godd, B]
+layout(r32f, binding = 0) writeonly uniform image2D uMosaic;
+
+uniform ivec2 uSize;
+uniform ivec2 uCfaShift;   // shift that makes the pattern RGGB
+uniform vec4 uBlack;       // black level by 2x2 position (row-major)
+uniform float uWhite;
+uniform vec4 uGains;       // WB gains [R, Geven, Godd, B]
+uniform float uClip;       // highest value all channels can reach after WB (min gain)
+uniform int uHasShading;
+uniform vec2 uShadingScale, uShadingBias;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    float raw = float(texelFetch(uRaw, p, 0).r);
+    int pos = (p.y & 1) * 2 + (p.x & 1);
+    int c = ((p.y + uCfaShift.y) & 1) * 2 + ((p.x + uCfaShift.x) & 1);
+    float blk = uBlack[pos];
+    float v = clamp((raw - blk) / (uWhite - blk), 0.0, 1.0);
+    v = min(v * uGains[c], uClip);   // clipped highlights stay neutral instead of magenta
+    if (uHasShading == 1) {
+        vec2 uv = vec2(p) * uShadingScale + uShadingBias;
+        v *= texture(uShading, uv)[c];
+    }
+    imageStore(uMosaic, p, vec4(v));
+}

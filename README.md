@@ -1,0 +1,93 @@
+# FilmLab
+
+Shoots **true RAW** on a Pixel 7 Pro and develops it like real film. It uses a physical
+model of silver-halide grains, not a noise overlay.
+
+## What happens when you press the shutter
+
+1. **Capture.** Camera2 grabs one `RAW_SENSOR` frame from the main camera (4080×3072
+   Bayer, 10-bit). HDR+, Night Sight, tone mapping, denoise and sharpening all stay out of
+   it. The untouched data is saved as a **DNG** in `Pictures/FilmLab`.
+2. **Normalize.** Applies the sensor's black and white levels, lens-shading gains and
+   white-balance gains. That's calibration only; none of Google's "look" gets in.
+3. **Demosaic.** Malvar-He-Cutler 5×5, then the sensor's colour matrix to linear sRGB.
+4. **Meter.** Centre-weighted log average, like a lab scanner (adjust with the EV slider).
+5. **Halation.** Bright highlights are blurred and fed back into the red-sensitive layer,
+   the way light reflects off the film base. That's where CineStill's red glow comes from.
+6. **Expose the emulsion.** Linear light goes through the stock's spectral-sensitivity
+   matrix into the red, green and blue layers, then through each layer's H&D
+   (characteristic) curve to get developed density.
+7. **Grain.** This is the silver. Each layer is a Boolean model: Poisson-distributed,
+   log-normal-sized grains whose density follows Nutting's law
+   (`λ = D·ln10 / πE[r²]`), so the expected transmittance is exactly `10^-D`.
+   - Grain size isn't guessed. It's **solved from each stock's published RMS
+     granularity**. The radii come out at 0.2–0.4 µm, which is the size of real
+     silver-halide crystals.
+   - A full frame works out to roughly **10–35 billion grains**, depending on stock and
+     exposure. Every grain gets its position and size from a hash of its cell, so none of
+     them are stored. Each pixel rebuilds the grains that touch it.
+   - Grains bigger than an 8×8 sub-pixel grid are rasterized exactly. Smaller ones add
+     their clipped area to a Poisson mean-field term.
+8. **Enlarger / scanner optics.** A small Gaussian blur on transmittance.
+9. **Print.** The negative's transmittance exposes a paper curve. Each layer is
+   colour-timed so 18% grey prints as 18% grey (plus the stock's tint). Scan levels and
+   sRGB encoding come last, and the result is saved as a JPEG.
+
+Everything after the capture runs as OpenGL ES 3.1 compute shaders on the Tensor G2 GPU
+(`app/src/main/assets/shaders`). The grain pass is tiled so the GPU watchdog never
+trips. Expect roughly **20–60 s per frame**, which is the real work of billions of grains.
+
+## Stocks (`app/src/main/assets/stocks.json`)
+
+| id | look | RMS granularity |
+|---|---|---|
+| portra400 | soft, warm colour negative | 11 |
+| ektar100 | saturated, finest grain | 6 |
+| cine800t | tungsten, strong red halation | 14 |
+| slide50 | contrasty, vivid slide | 8 |
+| trix400 | classic B&W | 17 |
+| delta3200 | heavy B&W grain | 30 |
+
+All sizes are in micrometres on a 36 mm frame, so you can add your own stock by editing
+the JSON. The phone app and the desktop tool read the same file.
+
+## Build and install
+
+1. Install **Android Studio** (Koala or newer) and open this `FilmLab` folder.
+2. Let it sync. It downloads Gradle 8.7 and the Android SDK 34, and creates the
+   wrapper JAR.
+3. On the Pixel: Settings → About phone → tap *Build number* 7 times. Then Developer
+   options → *USB debugging* on.
+4. Plug the phone in and press **Run ▶**.
+
+On the phone:
+- Pick a stock, then shoot. You get a DNG plus a developed JPEG.
+- **Re-develop last** runs the same negative again with a different stock, EV or grain.
+- **Grain size** scales the crystal radius (1.0× is the calibrated stock).
+
+## Desktop tool (`desktop/`)
+
+It's the same model, run on CPU in C with OpenMP, for your DNGs or any photo:
+
+```bash
+pip install numpy opencv-python rawpy
+python desktop/filmsim.py PXL_20261216.dng --stock portra400 --ev 0.3
+python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
+```
+
+`grain.c` is a line-for-line twin of `grain.comp`. It compiles itself on first run and
+needs `gcc`. On Windows, use WSL.
+
+## Files
+
+```
+app/src/main/java/com/sijan/filmlab/
+  CameraController.kt   Camera2 RAW session
+  RawFrame.kt           Bayer data + calibration metadata, meter
+  GpuFilmLab.kt         EGL context + 7-pass compute pipeline
+  FilmStock.kt          stock model, grain-size solver, print colour timing
+  Saver.kt              DNG + JPEG to MediaStore
+  MainActivity.kt       UI
+app/src/main/assets/shaders/*.comp
+desktop/filmsim.py, grain.c
+```

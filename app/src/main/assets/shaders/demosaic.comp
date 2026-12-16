@@ -1,0 +1,40 @@
+#version 310 es
+// Pass 2: Malvar-He-Cutler 5x5 demosaic + camera colour matrix -> linear sRGB.
+precision highp float; precision highp int; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(r32f, binding = 0) readonly uniform image2D uMosaic;
+layout(rgba16f, binding = 1) writeonly uniform image2D uLinear;
+uniform ivec2 uSize;
+uniform ivec2 uCfaShift;
+uniform mat3 uCcm;   // camera RGB (white balanced) -> linear sRGB
+
+int refl(int v, int n) { if (v < 0) v = -v; if (v >= n) v = 2 * n - 2 - v; return v; }
+float m(ivec2 p, int dx, int dy) {
+    return imageLoad(uMosaic, ivec2(refl(p.x + dx, uSize.x), refl(p.y + dy, uSize.y))).r;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    int c = ((p.y + uCfaShift.y) & 1) * 2 + ((p.x + uCfaShift.x) & 1);
+    float C = m(p, 0, 0);
+    float n1 = m(p, 0, -1) + m(p, 0, 1) + m(p, -1, 0) + m(p, 1, 0);           // 4-neighbours
+    float n2 = m(p, 0, -2) + m(p, 0, 2) + m(p, -2, 0) + m(p, 2, 0);           // distance-2 axis
+    float h1 = m(p, -1, 0) + m(p, 1, 0), v1 = m(p, 0, -1) + m(p, 0, 1);
+    float h2 = m(p, -2, 0) + m(p, 2, 0), v2 = m(p, 0, -2) + m(p, 0, 2);
+    float dg = m(p, -1, -1) + m(p, 1, -1) + m(p, -1, 1) + m(p, 1, 1);         // diagonals
+
+    float gAt   = (4.0 * C + 2.0 * n1 - n2) / 8.0;                         // G at R/B
+    float diag  = (6.0 * C + 2.0 * dg - 1.5 * n2) / 8.0;                   // R at B, B at R
+    float horiz = (5.0 * C + 4.0 * h1 - h2 - dg + 0.5 * v2) / 8.0;          // colour of horizontal neighbours at G
+    float vert  = (5.0 * C + 4.0 * v1 - v2 - dg + 0.5 * h2) / 8.0;          // colour of vertical neighbours at G
+
+    vec3 rgb;
+    if (c == 0)      rgb = vec3(C, gAt, diag);     // R site
+    else if (c == 3) rgb = vec3(diag, gAt, C);     // B site
+    else if (c == 1) rgb = vec3(horiz, C, vert);   // G in R row
+    else             rgb = vec3(vert, C, horiz);   // G in B row
+    rgb = max(uCcm * max(rgb, 0.0), 0.0);
+    imageStore(uLinear, p, vec4(rgb, 1.0));
+}
