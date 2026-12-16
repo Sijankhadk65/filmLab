@@ -1,5 +1,6 @@
 package com.sijan.filmlab
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -26,6 +27,35 @@ object Saver {
 
     private fun publish(ctx: Context, uri: Uri) {
         ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+    }
+
+    /**
+     * Every file in Pictures/FilmLab that belongs to shot [id]: its `<id>.dng` and all
+     * `<id>_<stock>.jpg` (including MediaStore's " (1)" renames). With [dngOnly], just the DNG.
+     */
+    fun find(ctx: Context, id: String, dngOnly: Boolean = false): List<Uri> {
+        val col = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val esc = id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        val (sel, args) = if (dngOnly)
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?" to
+                arrayOf("$id.dng", "Pictures/FilmLab%")
+        else
+            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? ESCAPE '\\' AND ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?" to
+                arrayOf("$esc%", "Pictures/FilmLab%")
+        val out = ArrayList<Uri>()
+        ctx.contentResolver.query(col, arrayOf(MediaStore.Images.Media._ID), sel, args, null)?.use { c ->
+            while (c.moveToNext()) out.add(ContentUris.withAppendedId(col, c.getLong(0)))
+        }
+        return out
+    }
+
+    /**
+     * Deletes [uris]. Returns the ones Android wouldn't let the app delete by itself: files it
+     * no longer owns, e.g. after a reinstall. On Android 11+ those can be deleted with the
+     * user's consent via [MediaStore.createDeleteRequest].
+     */
+    fun delete(ctx: Context, uris: List<Uri>): List<Uri> = uris.filter { uri ->
+        try { ctx.contentResolver.delete(uri, null, null); false } catch (e: SecurityException) { true }
     }
 
     fun exifOrientation(deg: Int) = when (deg) {

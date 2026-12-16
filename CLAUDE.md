@@ -32,6 +32,13 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   `com.sijan.filmlab:id/status`.
 - Output goes to `/sdcard/Pictures/FilmLab/` as `FILM_<stamp>.dng` and `FILM_<stamp>_<stock>.jpg`.
   `<stamp>` is `yyyyMMdd_HHmmss_SSS`, which is also the negative id.
+- **Owner decision (2026-12-16): after a successful develop, the source is deleted.** That's
+  the negative `.raw` and the DNG. Only the JPEG stays, and a shot develops once. `Lab` does
+  this only after the JPEG is saved and `markDeveloped` succeeded; otherwise it keeps the source.
+- `CameraController` callbacks can arrive after `close()` (screen left while the camera is
+  opening or configuring). Everything checks the `closed` flag, closing runs on the camera
+  thread, and `shutdown` waits for a pending open so the device can't leak. Keep it that way:
+  a late `onConfigured` used to crash the app.
 - Inspect negatives with `adb shell run-as com.sijan.filmlab ls -la files/negatives`.
 - Why negatives are not re-read from the DNG: `RawFrame` needs the Camera2 dynamic
   black level, WB gains, CCM and lens-shading map. `DngCreator` stores lens shading as a
@@ -46,8 +53,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 |---|---|
 | `MainActivity.kt` | Camera screen, **capture only**: viewfinder, shutter (DNG plus negative), last-shot thumbnail, Darkroom button. The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
 | `Lab.kt` | Process-wide singleton. It owns the GPU thread (with `GpuFilmLab`), the `io` executor (every `Negatives` call, in order, so `markDeveloped` can't run before `save`), the in-memory `cached` last frame, and the **one** develop `Job` at a time. Activities register as `Lab.Listener` in onResume/onPause. A develop survives leaving the screen that started it. |
-| `DarkroomActivity.kt` | Gallery: a `GridView` of negatives (cover = latest develop preview, else the viewfinder thumb), a job banner and per-tile progress. Long-press to delete. |
-| `DevelopActivity.kt` | One negative: preview, stock/EV/grain (remembered in SharedPreferences `develop`) and Develop. Tapping the preview opens the full JPEG via `ACTION_VIEW`. |
+| `DarkroomActivity.kt` | Gallery: a `GridView` of every shot, undeveloped or developed (cover = latest develop preview, else the viewfinder thumb), with a job banner and per-tile progress. Long-press starts multi-select. Delete calls `Lab.deleteShots`, which removes the negative files plus the DNG and all JPEGs found in MediaStore by name prefix (`Saver.find`). Files the app no longer owns (e.g. after uninstall/reinstall) go through `MediaStore.createDeleteRequest`. |
+| `DevelopActivity.kt` | One negative: preview, stock/EV/grain (remembered in SharedPreferences `develop`) and Develop. Tapping the preview opens the full JPEG via `ACTION_VIEW`. Once the negative is gone (developed), the controls are hidden. |
 | `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
 | `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |

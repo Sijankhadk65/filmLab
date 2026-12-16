@@ -3,6 +3,7 @@ package com.sijan.filmlab
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateFormat
@@ -97,7 +98,15 @@ object Lab {
                         negatives.markDeveloped(id, Negatives.Dev(stock.id, ev, grain, uri.toString(), System.currentTimeMillis()), preview)
                     }.exceptionOrNull()
                     preview.recycle()
-                    main.post { finish(id, null, summary + (err?.let { " (not recorded: ${it.message})" } ?: "")) }
+                    // The JPEG is saved and recorded: the source (negative + DNG) is no longer kept.
+                    // If recording failed, keep the source so nothing is lost.
+                    val note = if (err != null) " (not recorded: ${err.message}; source kept)" else {
+                        if (cached?.first == id) cached = null
+                        negatives.deleteNegative(id)
+                        val stuck = runCatching { Saver.delete(app, Saver.find(app, id, dngOnly = true)) }.getOrNull()
+                        if (stuck?.isEmpty() == true) "" else " (the DNG could not be deleted)"
+                    }
+                    main.post { finish(id, null, summary + note) }
                 }
             } catch (t: Throwable) {
                 val e = (t as? ExecutionException)?.cause ?: t
@@ -105,6 +114,24 @@ object Lab {
             }
         }
         return true
+    }
+
+    /**
+     * Removes shots from the Darkroom entirely: negative, DNG and every developed JPEG.
+     * Skips the one being developed. Calls [then] on the main thread with the MediaStore
+     * files the app wasn't allowed to delete by itself (to ask the user about).
+     */
+    fun deleteShots(ids: Collection<String>, then: (List<Uri>) -> Unit) {
+        val busy = job?.id
+        val todo = ids.filter { it != busy }
+        if (cached?.first in todo) cached = null
+        fromIo({ n ->
+            todo.flatMap { id ->
+                val stuck = runCatching { Saver.delete(app, Saver.find(app, id)) }.getOrDefault(emptyList())
+                n.delete(id)
+                stuck
+            }
+        }, then)
     }
 
     private fun finish(id: String, error: String?, summary: String?) {

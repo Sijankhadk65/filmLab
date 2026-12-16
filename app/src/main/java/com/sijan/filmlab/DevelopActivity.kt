@@ -99,13 +99,15 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
                 // Not on disk: only developable while it's still the in-memory last shot.
                 entry = null
                 title.text = "Negative not stored"
-                if (Lab.cached?.first != id) { status.text = "This negative no longer exists."; developBtn.isEnabled = false }
+                if (Lab.cached?.first != id) { status.text = "This picture no longer exists."; setDevelopable(false) }
                 return@fromIo
             }
             val (e, bmp) = r
             entry = e
             title.text = Lab.dateText(e.taken)
             preview.setImageBitmap(bmp)
+            // After a develop the negative is deleted: then this screen just shows the picture.
+            setDevelopable(e.hasNegative || Lab.cached?.first == id || Lab.job?.id == id)
             if (Lab.job == null && !keepStatus) status.text = describe(e)
         }
     }
@@ -115,6 +117,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         val name = Lab.stock(last.stock)?.name ?: last.stock
         val how = if (last.ev != null && last.grain != null) " at %+.1f EV, grain %.1f×".format(last.ev, last.grain) else ""
         val more = if (e.developed.size > 1) " · developed ${e.developed.size} times" else ""
+        if (!e.hasNegative) return "Developed with $name$how$more. Its negative and DNG were deleted after developing. Tap the photo to open it full size."
         return "Showing $name$how$more. Tap the photo to open it full size."
     }
 
@@ -125,9 +128,19 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         if (!Lab.develop(id, stock, ev, grain)) status.text = "The darkroom is busy with another negative. Wait for it to finish."
     }
 
+    private var developable = true
+
+    /** Shows or hides the develop controls. Hidden once the negative is gone. */
+    private fun setDevelopable(on: Boolean) {
+        developable = on
+        val vis = if (on) View.VISIBLE else View.GONE
+        listOf(stockSpinner, evLabel, evBar, grainLabel, grainBar, developBtn).forEach { it.visibility = vis }
+        developBtn.isEnabled = on && Lab.job == null
+    }
+
     private fun showJob(job: Lab.Job?) {
         val busy = job != null
-        developBtn.isEnabled = !busy
+        developBtn.isEnabled = developable && !busy
         progress.visibility = if (job?.id == id) View.VISIBLE else View.INVISIBLE
         when {
             job == null -> {}

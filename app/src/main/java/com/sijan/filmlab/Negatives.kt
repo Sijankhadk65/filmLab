@@ -21,7 +21,8 @@ import java.util.Locale
  * doubles, so they round-trip bit-exactly), `<id>.jpg` is a small viewfinder thumbnail and
  * `<id>.dev.jpg` a screen-sized preview of the latest develop. Developing a stored negative
  * is identical to developing straight after capture. The JSON is written last: a negative
- * without it is incomplete and is not listed.
+ * without it is incomplete and is not listed. After a successful develop the `.raw` is
+ * deleted ([deleteNegative]); the rest stays so the developed picture is still listed.
  *
  * Not thread-safe on its own: every call goes through [Lab.io], one thread, in order.
  */
@@ -31,9 +32,13 @@ class Negatives(ctx: Context) {
     /** One develop of a negative. The first negatives only recorded the stock: the rest is null for them. */
     class Dev(val stock: String, val ev: Float?, val grain: Float?, val uri: String?, val at: Long?)
 
+    /**
+     * A shot in the Darkroom. [hasNegative] is false once it has been developed: the raw data
+     * (and its DNG) are deleted then, and only the record, thumbnail and preview stay.
+     */
     class Entry(
         val id: String, val taken: Long, val thumb: File, val preview: File,
-        val developed: List<Dev>, val bytes: Long,
+        val developed: List<Dev>, val hasNegative: Boolean, val bytes: Long,
     ) {
         /** Best image to show for this negative: the latest develop, else the viewfinder thumbnail. */
         val cover: File get() = if (preview.exists()) preview else thumb
@@ -52,7 +57,6 @@ class Negatives(ctx: Context) {
         .sortedByDescending { it.taken }
 
     fun get(id: String): Entry? = runCatching {
-        if (!raw(id).exists()) return null
         val m = JSONObject(meta(id).readText())
         val dev = m.getJSONArray("developed")
         val devs = List(dev.length()) { i ->
@@ -63,7 +67,8 @@ class Negatives(ctx: Context) {
                 o.optString("uri").ifEmpty { null }, o.optLong("at").takeIf { it > 0 },
             )
         }
-        Entry(id, m.getLong("taken"), thumb(id), preview(id), devs, raw(id).length())
+        val r = raw(id)
+        Entry(id, m.getLong("taken"), thumb(id), preview(id), devs, r.exists(), r.length())
     }.getOrNull()
 
     fun save(id: String, f: RawFrame, thumbnail: Bitmap?) {
@@ -91,6 +96,7 @@ class Negatives(ctx: Context) {
     fun load(id: String): RawFrame {
         val m = JSONObject(meta(id).readText())
         val file = raw(id)
+        check(file.exists()) { "the negative was deleted after developing" }
         val data = ByteBuffer.allocateDirect(file.length().toInt()).order(ByteOrder.LITTLE_ENDIAN)
         FileInputStream(file).channel.use { ch -> while (data.hasRemaining()) if (ch.read(data) < 0) break }
         check(!data.hasRemaining()) { "negative $id is truncated" }
@@ -117,6 +123,10 @@ class Negatives(ctx: Context) {
         writeMeta(id, m)
     }
 
+    /** Drops the raw data only (after developing). The entry stays, with its preview. */
+    fun deleteNegative(id: String) { raw(id).delete() }
+
+    /** Removes the shot from the Darkroom entirely. */
     fun delete(id: String) {
         meta(id).delete(); raw(id).delete(); thumb(id).delete(); preview(id).delete()
     }

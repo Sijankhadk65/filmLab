@@ -42,10 +42,20 @@ class CameraController(
     val sensorOrientation: Int get() = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     var rawSize: Size = Size(4, 3); private set
 
-    private var device: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
-    private var rawReader: ImageReader? = null
-    private var previewSurface: Surface? = null
+    /**
+     * Set by [close] on the UI thread. Camera callbacks can still arrive afterwards (a camera
+     * that finishes opening, a session that finishes configuring): they check this and
+     * close what they get instead of using it.
+     */
+    @Volatile private var closed = false
+    /** openCamera() was called and neither onOpened nor onError has arrived yet. */
+    @Volatile private var opening = false
+    private var quitWhenClosed = false   // camera thread
+
+    @Volatile private var device: CameraDevice? = null
+    @Volatile private var session: CameraCaptureSession? = null
+    @Volatile private var rawReader: ImageReader? = null
+    @Volatile private var previewSurface: Surface? = null
 
     private val lock = Any()
     private var callback: ((Image, TotalCaptureResult) -> Unit)? = null
@@ -86,40 +96,71 @@ class CameraController(
         st.setDefaultBufferSize(prev.width, prev.height)
         previewSurface = Surface(st)
 
+        opening = true
         manager.openCamera(id, object : CameraDevice.StateCallback() {
-            override fun onOpened(d: CameraDevice) { device = d; startSession() }
-            override fun onDisconnected(d: CameraDevice) { d.close(); device = null }
-            override fun onError(d: CameraDevice, error: Int) { d.close(); device = null; onError("Camera error $error") }
+            override fun onOpened(d: CameraDevice) {
+                opening = false
+                if (closed) { d.close(); maybeQuit(); return }
+                device = d; startSession()
+            }
+            override fun onDisconnected(d: CameraDevice) { opening = false; d.close(); device = null; maybeQuit() }
+            override fun onError(d: CameraDevice, error: Int) {
+                opening = false; d.close(); device = null
+                if (!closed) onError("Camera error $error")
+                maybeQuit()
+            }
         }, handler)
     }
 
+    /** Camera thread. */
     private fun startSession() {
         val d = device ?: return
-        val outputs = listOf(OutputConfiguration(previewSurface!!), OutputConfiguration(rawReader!!.surface))
+        val preview = previewSurface; val raw = rawReader
+        if (closed || preview == null || raw == null) return
+        val outputs = listOf(OutputConfiguration(preview), OutputConfiguration(raw.surface))
         val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
             object : CameraCaptureSession.StateCallback() {
-                override fun onConfigured(s: CameraCaptureSession) { session = s; startPreview() }
-                override fun onConfigureFailed(s: CameraCaptureSession) { onError("Could not configure RAW session") }
+                override fun onConfigured(s: CameraCaptureSession) {
+                    if (closed) { s.close(); return }
+                    session = s; startPreview()
+                }
+                override fun onConfigureFailed(s: CameraCaptureSession) { if (!closed) onError("Could not configure RAW session") }
             })
-        d.createCaptureSession(cfg)
+        try { d.createCaptureSession(cfg) } catch (e: Exception) { if (!closed) onError("Could not start the camera: ${e.message}") }
     }
 
+    /** Camera thread. */
     private fun startPreview() {
-        val d = device ?: return; val s = session ?: return
-        val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-            addTarget(previewSurface!!)
-            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        val d = device ?: return; val s = session ?: return; val preview = previewSurface ?: return
+        if (closed) return
+        try {
+            val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(preview)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            }
+            s.setRepeatingRequest(req.build(), null, handler)
+        } catch (e: Exception) {
+            // Closed underneath us (e.g. the screen was left while the session configured).
+            if (!closed) onError("Viewfinder failed: ${e.message}")
         }
-        s.setRepeatingRequest(req.build(), null, handler)
     }
 
     /** Shoots one RAW frame. The callback runs on the camera thread and must close the Image. */
     fun capture(cb: (Image, TotalCaptureResult) -> Unit) {
+        if (closed) return onError("Camera closed")
         val d = device ?: return onError("Camera not open")
         val s = session ?: return onError("Camera not ready")
+        val raw = rawReader ?: return onError("Camera not ready")
         synchronized(lock) { callback = cb }
+        try { submitCapture(d, s, raw) } catch (e: Exception) {
+            synchronized(lock) { callback = null }
+            onError("Capture failed: ${e.message}")
+        }
+    }
+
+    private fun submitCapture(d: CameraDevice, s: CameraCaptureSession, raw: ImageReader) {
         val req = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-            addTarget(rawReader!!.surface)
+            addTarget(raw.surface)
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             val lsm = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)
             if (lsm?.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON) == true)
@@ -147,12 +188,25 @@ class CameraController(
         if (cb != null) cb(img, res) else img.close()
     }
 
+    /** Closes the camera. Safe to call at any point, even while it is still opening. */
     fun close() {
-        session?.close(); session = null
-        device?.close(); device = null
-        rawReader?.close(); rawReader = null
-        previewSurface?.release(); previewSurface = null
+        closed = true
+        handler.post {
+            session?.close(); session = null
+            device?.close(); device = null
+            rawReader?.close(); rawReader = null
+            previewSurface?.release(); previewSurface = null
+        }
     }
 
-    fun shutdown() { close(); thread.quitSafely() }
+    /**
+     * Closes the camera and stops its thread. If the camera is still opening, the thread waits
+     * for onOpened/onError so the late device gets closed instead of leaking (and staying on).
+     */
+    fun shutdown() {
+        close()
+        handler.post { quitWhenClosed = true; maybeQuit() }
+    }
+
+    private fun maybeQuit() { if (quitWhenClosed && !opening) thread.quitSafely() }
 }

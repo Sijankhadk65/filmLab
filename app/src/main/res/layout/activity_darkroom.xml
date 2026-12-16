@@ -53,7 +53,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:padding="16dp"
-        android:text="No negatives yet. Shoot something, then come back to develop it."
+        android:text="Nothing here yet. Shoot something, then come back to develop it."
         android:textColor="#B8AC98"
         android:visibility="gone" />
 
@@ -68,4 +68,48 @@
         android:padding="4dp"
         android:stretchMode="columnWidth"
         android:verticalSpacing="4dp" />
+
+    <LinearLayout
+        android:id="@+id/selectionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#1D1A17"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/selectionText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#F3E9D8"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/selectAll"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="All"
+            android:textColor="#E8DCC8" />
+
+        <Button
+            android:id="@+id/cancelSelection"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Cancel"
+            android:textColor="#E8DCC8" />
+
+        <Button
+            android:id="@+id/deleteSelection"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Delete"
+            android:textColor="#E06A3A" />
+    </LinearLayout>
 </LinearLayout>

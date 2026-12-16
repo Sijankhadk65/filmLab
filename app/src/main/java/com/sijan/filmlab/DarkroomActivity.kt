@@ -2,20 +2,30 @@ package com.sijan.filmlab
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.Button
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
-/** Gallery of every kept negative. Tap one to develop it, long-press to delete it. */
+/**
+ * Gallery of every shot: undeveloped negatives and developed pictures. Tap one to open it.
+ * Long-press starts selecting; selected shots are deleted completely (negative, DNG, JPEGs).
+ */
 class DarkroomActivity : AppCompatActivity(), Lab.Listener {
     private lateinit var grid: GridView
     private lateinit var subtitle: TextView
@@ -23,11 +33,23 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
     private lateinit var jobBanner: LinearLayout
     private lateinit var jobText: TextView
     private lateinit var jobProgress: ProgressBar
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var selectionText: TextView
 
     private var entries: List<Negatives.Entry> = emptyList()
+    /** Ids selected for deleting. Non-empty means selection mode. */
+    private val selected = LinkedHashSet<String>()
+
     /** Decoded tiles, keyed by file path + modification time so a new develop replaces its tile. */
     private val tiles = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    /** Android 11+: asks the user to delete files the app no longer owns (e.g. after a reinstall). */
+    private val deleteConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { reload() }
+
+    private val exitSelection = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = clearSelection()
     }
 
     private val adapter = object : BaseAdapter() {
@@ -47,6 +69,9 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
                 e.developed.isEmpty() -> Lab.dateText(e.taken) + "\nNot developed"
                 else -> Lab.dateText(e.taken) + "\n" + (Lab.stock(e.developed.last().stock)?.name ?: e.developed.last().stock)
             }
+            val on = e.id in selected
+            v.findViewById<View>(R.id.selected).visibility = if (on) View.VISIBLE else View.GONE
+            v.findViewById<View>(R.id.check).visibility = if (on) View.VISIBLE else View.GONE
             return v
         }
     }
@@ -61,10 +86,20 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         jobBanner = findViewById(R.id.jobBanner)
         jobText = findViewById(R.id.jobText)
         jobProgress = findViewById(R.id.jobProgress)
+        selectionBar = findViewById(R.id.selectionBar)
+        selectionText = findViewById(R.id.selectionText)
+        onBackPressedDispatcher.addCallback(this, exitSelection)
 
         grid.adapter = adapter
-        grid.setOnItemClickListener { _, _, i, _ -> startActivity(DevelopActivity.intent(this, entries[i].id)) }
-        grid.setOnItemLongClickListener { _, _, i, _ -> confirmDelete(entries[i]); true }
+        grid.setOnItemClickListener { _, _, i, _ ->
+            if (selected.isNotEmpty()) toggle(entries[i]) else startActivity(DevelopActivity.intent(this, entries[i].id))
+        }
+        grid.setOnItemLongClickListener { _, _, i, _ -> toggle(entries[i]); true }
+        findViewById<Button>(R.id.selectAll).setOnClickListener {
+            entries.forEach { if (it.id != Lab.job?.id) selected.add(it.id) }; selectionChanged()
+        }
+        findViewById<Button>(R.id.cancelSelection).setOnClickListener { clearSelection() }
+        findViewById<Button>(R.id.deleteSelection).setOnClickListener { confirmDelete() }
     }
 
     override fun onResume() {
@@ -83,10 +118,13 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         Lab.fromIo({ it.list() }) { list ->
             if (isDestroyed) return@fromIo
             entries = list
+            val dev = list.count { it.developed.isNotEmpty() }
             val mb = list.sumOf { it.bytes } / 1e6
-            subtitle.text = "%d negative%s · %.0f MB".format(list.size, if (list.size == 1) "" else "s", mb)
+            subtitle.text = "%d picture%s · %d developed · %.0f MB of negatives"
+                .format(list.size, if (list.size == 1) "" else "s", dev, mb)
             empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-            adapter.notifyDataSetChanged()
+            selected.retainAll(list.map { it.id }.toSet())
+            selectionChanged()
         }
     }
 
@@ -98,6 +136,53 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         val opts = BitmapFactory.Options().apply { inSampleSize = if (f == e.preview) 4 else 1 }
         return BitmapFactory.decodeFile(f.path, opts)?.also { tiles.put(key, it) }
     }
+
+    // ---------------------------------------------------------------- selection + delete
+
+    private fun toggle(e: Negatives.Entry) {
+        if (Lab.job?.id == e.id) { jobBanner.visibility = View.VISIBLE; jobText.text = "That picture is developing. Delete it when it's done."; return }
+        if (!selected.remove(e.id)) selected.add(e.id)
+        selectionChanged()
+    }
+
+    private fun clearSelection() { selected.clear(); selectionChanged() }
+
+    private fun selectionChanged() {
+        val on = selected.isNotEmpty()
+        selectionBar.visibility = if (on) View.VISIBLE else View.GONE
+        selectionText.text = "${selected.size} selected"
+        exitSelection.isEnabled = on
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun confirmDelete() {
+        val ids = selected.toList()
+        if (ids.isEmpty()) return
+        val n = ids.size
+        AlertDialog.Builder(this)
+            .setTitle("Delete $n picture${if (n == 1) "" else "s"}?")
+            .setMessage("This deletes everything for ${if (n == 1) "it" else "them"}: the negative, the DNG and every developed JPEG in Pictures/FilmLab. It can't be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                clearSelection()
+                Lab.deleteShots(ids) { stuck -> askToDelete(stuck); reload() }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Files Android wouldn't let the app delete on its own: ask the user (Android 11+). */
+    private fun askToDelete(stuck: List<Uri>) {
+        if (stuck.isEmpty() || isDestroyed) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val req = MediaStore.createDeleteRequest(contentResolver, stuck)
+            deleteConsent.launch(IntentSenderRequest.Builder(req.intentSender).build())
+        } else {
+            jobBanner.visibility = View.VISIBLE; jobProgress.progress = 0
+            jobText.text = "${stuck.size} file(s) in Pictures/FilmLab belong to an earlier install and must be deleted in your gallery app."
+        }
+    }
+
+    // ---------------------------------------------------------------- develop progress
 
     private fun showJob(job: Lab.Job?) {
         if (job == null) { jobBanner.visibility = View.GONE; return }
@@ -118,17 +203,5 @@ class DarkroomActivity : AppCompatActivity(), Lab.Listener {
         lastTilePercent = -1
         if (error != null) { jobBanner.visibility = View.VISIBLE; jobProgress.progress = 0; jobText.text = error }
         reload()
-    }
-
-    private fun confirmDelete(e: Negatives.Entry) {
-        if (Lab.job?.id == e.id) return
-        AlertDialog.Builder(this)
-            .setMessage("Delete the negative from ${Lab.dateText(e.taken)}? Its DNG and developed JPEGs in Pictures/FilmLab are kept.")
-            .setPositiveButton("Delete") { _, _ ->
-                if (Lab.cached?.first == e.id) Lab.cached = null
-                Lab.fromIo({ it.delete(e.id) }) { reload() }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 }

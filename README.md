@@ -9,7 +9,8 @@ model of silver-halide grains, not a noise overlay.
    Bayer, 10-bit). HDR+, Night Sight, tone mapping, denoise and sharpening all stay out of
    it. The untouched data is saved as a **DNG** in `Pictures/FilmLab`, and the exact frame
    (Bayer data plus calibration) is kept in app storage as a **negative**. Nothing is
-   developed yet: you develop it now or later, as often as you like, from the Darkroom.
+   developed yet: you develop it later from the Darkroom. **Once it's developed, the
+   negative and the DNG are deleted**, and only the developed JPEG stays.
 2. **Normalize.** Applies the sensor's black and white levels, lens-shading gains and
    white-balance gains. That's calibration only; none of Google's "look" gets in.
 3. **Demosaic.** Malvar-He-Cutler 5×5, then the sensor's colour matrix to linear sRGB.
@@ -65,11 +66,13 @@ the JSON. The phone app and the desktop tool read the same file.
 On the phone:
 - **Camera screen: shoot.** You get a DNG and a stored negative in about a second. The
   thumbnail next to the shutter opens the last shot. **Darkroom** opens the gallery.
-- **Darkroom** is a grid of every kept negative, showing its latest develop (or the
-  viewfinder thumbnail if it's undeveloped). Tap one to open it. Long-press to delete it
-  (its DNG and JPEGs stay). Each negative takes about 25 MB of app storage.
+- **Darkroom** is a grid of every picture: undeveloped negatives and developed photos.
+  Tap one to open it. **Long-press to start selecting**, tap more (or **All**), then
+  **Delete**. That removes everything for those pictures: negative, DNG and developed
+  JPEGs. Each undeveloped negative takes about 25 MB of app storage.
 - **Develop screen:** pick a stock, EV and grain and press **Develop**. It remembers your
-  last settings. Tap the developed photo to open the full-size JPEG.
+  last settings. Each negative develops once, because its source is deleted afterwards.
+  After that the screen just shows the photo. Tap it to open the full-size JPEG.
 - One develop runs at a time and keeps going if you leave its screen. The Darkroom shows
   its progress. The camera is closed whenever you're not on the camera screen.
 - **Grain size** scales the crystal radius (1.0× is the calibrated stock).
