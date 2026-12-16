@@ -32,8 +32,8 @@ import kotlin.math.roundToLong
  * Camera2 with a RAW_SENSOR stream. The RAW frame is a single, untouched sensor
  * readout; the viewfinder preview is the only thing the Pixel pipeline processes.
  *
- * Exposure: the viewfinder always runs auto exposure (with the EV compensation while ISO or
- * shutter is auto). Its ISO x exposure time, with the compensation taken out, is the meter
+ * Exposure: the viewfinder always runs auto exposure, with AE compensation set so it shows
+ * the shot's brightness: the EV compensation, or a manual shot's offset from auto. Its ISO x exposure time, with the compensation taken out, is the meter
  * reference ([meterRef]). A shot with manual ISO and/or shutter computes the other value
  * from it (priority modes) and reports how far it is from auto ([Shot.offsetEv]), which the
  * darkroom applies so the developed picture keeps that exposure choice.
@@ -130,19 +130,52 @@ class CameraController(
         set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, compIndex(s))
     }
 
+    private var meterAt = 0L          // camera thread: when meterRef was last read
+    private var previewComp = 0       // camera thread: AE compensation the viewfinder runs with
+    private var previewCompAt = 0L
+
+    /**
+     * AE compensation for the viewfinder, so it shows the shot's brightness: the EV
+     * compensation in auto exposure, otherwise the manual shot's offset from auto (clamped to
+     * the camera's compensation range; the meter scale shows the rest).
+     */
+    private fun viewfinderComp(s: CaptureSettings): Int {
+        if (s.autoExposure) return compIndex(s)
+        val off = try { plan(s).third } catch (e: Exception) { return previewComp }
+        val r = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return 0
+        return (off / compStep).roundToInt().coerceIn(r.lower, r.upper)
+    }
+
+    /** Camera thread: in manual exposure, re-aim the viewfinder when the scene's light changes. */
+    private fun followExposure() {
+        val s = settings
+        if (s.autoExposure || closed) return
+        val now = System.nanoTime()
+        if (now - previewCompAt < 500_000_000L) return
+        if (abs(viewfinderComp(s) - previewComp) * compStep >= 0.3) startPreview()
+    }
+
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
             val ns = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val comp = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0
+            val ae = result.get(CaptureResult.CONTROL_AE_STATE)
             if (iso != null && ns != null && ns > 0) {
-                val ref = iso * (ns / 1e9) / 2.0.pow(comp * compStep)
                 liveIso = iso; liveExposureNs = ns
                 liveFocusDiopters = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
-                meterRef = ref; onMeter?.invoke(ref)
+                // The meter reads only settled AE (or at least once a second): while AE is
+                // still moving after a compensation change, ISO x time doesn't match it yet.
+                val now = System.nanoTime()
+                val settled = ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                    ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
+                if (meterRef == null || settled || now - meterAt > 1_000_000_000L) {
+                    val ref = iso * (ns / 1e9) / 2.0.pow(comp * compStep)
+                    meterRef = ref; meterAt = now; onMeter?.invoke(ref)
+                    if (settled) followExposure()
+                }
             }
             val p = precapture ?: return
-            val ae = result.get(CaptureResult.CONTROL_AE_STATE)
             if (ae == CaptureResult.CONTROL_AE_STATE_PRECAPTURE) precaptureSeen = true
             else if (precaptureSeen && (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                         ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED)) {
@@ -258,6 +291,8 @@ class CameraController(
             addTarget(preview)
             val s = settings
             common(s)
+            previewComp = viewfinderComp(s); previewCompAt = System.nanoTime()
+            set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, previewComp)
             set(CaptureRequest.CONTROL_AE_MODE,
                 if (s.flash && s.autoExposure && hasFlash) CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
                 else CaptureRequest.CONTROL_AE_MODE_ON)
