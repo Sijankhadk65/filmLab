@@ -25,6 +25,10 @@ class Spectral(o: JSONObject) {
     private val paperCurves = o.getJSONArray("paper_curves")
     private val spectra = o.getJSONArray("spectra")
     val samples: Int = spectra.length()
+    /** Reversal (slide) film: couplers act on silver = dmax - density, and it is viewed directly (no paper). */
+    val positive: Boolean = o.optBoolean("positive", false)
+    /** Max density per layer of the measured curves. */
+    val dmax: FloatArray = FloatArray(3) { c -> (0 until negCurves.length()).maxOf { negCurves.getJSONArray(it).getDouble(c) }.toFloat() }
 
     /** Curve texture rows: 0 measured negative, 1 negative before DIR couplers, 2 paper. RGBA32F. */
     val curveWidth: Int = negCurves.length()

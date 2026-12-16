@@ -3,6 +3,8 @@
 
     python make_spectral.py DATA_DIR kodak_portra_400 kodak_portra_endura \
         -o ../app/src/main/assets/spectral/kodak_portra_400.json
+    python make_spectral.py DATA_DIR kodak_ektachrome_100 \
+        -o ../app/src/main/assets/spectral/kodak_ektachrome_100.json   # slide: no paper
 
 DATA_DIR is spektrafilm's src/spektrafilm/data
 (https://github.com/andreavolpato/spektrafilm). It reads profiles/<film>.json,
@@ -40,6 +42,8 @@ DIR_SAME = (0.336, 0.319, 0.273)
 DIR_R_TO_GB = (0.353, 0.302)
 DIR_G_TO_RB = (0.154, 0.353)
 DIR_B_TO_RG = (0.168, 0.226)
+# ... and for positive (reversal) film, where they act on the developed silver.
+DIR_POSITIVE = ((0.12, 0.08, 0.06), (0.12, 0.06), (0.08, 0.06), (0.06, 0.06))
 DIR_DIFFUSION_UM = 20.0
 ENLARGER_K = 3400.0                         # tungsten-halogen enlarger lamp
 # spektrafilm's "custom" dichroic C, M, Y filters: erf edges (nm) and transition widths
@@ -113,17 +117,22 @@ def cdf_model(x, model):
     return out
 
 
-def dir_matrix():
-    m = np.diag(DIR_SAME).astype(np.float64)
-    m[0, 1], m[0, 2] = DIR_R_TO_GB
-    m[1, 0], m[1, 2] = DIR_G_TO_RB
-    m[2, 0], m[2, 1] = DIR_B_TO_RG
+def dir_matrix(positive=False):
+    same, r_gb, g_rb, b_rg = DIR_POSITIVE if positive else (DIR_SAME, DIR_R_TO_GB, DIR_G_TO_RB, DIR_B_TO_RG)
+    m = np.diag(same).astype(np.float64)
+    m[0, 1], m[0, 2] = r_gb
+    m[1, 0], m[1, 2] = g_rb
+    m[2, 0], m[2, 1] = b_rg
     return m
 
 
-def curves_before_couplers(curves, le, m):
-    """spektrafilm compute_density_curves_before_dir_couplers (negative film)."""
-    le0 = le[:, None] - curves @ m
+def curves_before_couplers(curves, le, m, positive=False):
+    """spektrafilm compute_density_curves_before_dir_couplers. In positive film the
+    inhibitor comes from the first-developer silver, i.e. max density - dye density."""
+    silver = curves.max(axis=0) - curves if positive else curves
+    le0 = le[:, None] - silver @ m
+    if positive:
+        return np.stack([-np.interp(le, le0[:, i], -curves[:, i]) for i in range(3)], axis=1)
     return np.stack([np.interp(le, le0[:, i], curves[:, i]) for i in range(3)], axis=1)
 
 
@@ -142,6 +151,8 @@ class Model:
         self.V = s[:, 12:15]
         self.ple = np.linspace(*a["paper_log_exposure"])
         self.pcurve = np.asarray(a["paper_curves"])
+        self.positive = bool(a.get("positive", False))   # reversal film: viewed directly
+        self.dmax = self.curve.max(axis=0)
 
     @staticmethod
     def lut(x, grid, table):
@@ -149,7 +160,8 @@ class Model:
 
     def negative(self, log_e):
         d = self.lut(log_e, self.le, self.curve)
-        return self.lut(log_e - d @ self.mdir, self.le, self.curve0)
+        silver = self.dmax - d if self.positive else d
+        return self.lut(log_e - silver @ self.mdir, self.le, self.curve0)
 
     def paper_log_raw(self, d):
         spec = d @ self.ndye.T + self.nbase
@@ -160,6 +172,8 @@ class Model:
         return (10.0 ** -spec) @ self.V
 
     def print_linear(self, d):
+        if self.positive:   # a slide: its own dyes (in the paper columns) on a lightbox
+            return self.view(d)
         return self.view(self.lut(self.paper_log_raw(d), self.ple, self.pcurve))
 
     def render(self, lin_srgb):
@@ -174,24 +188,67 @@ def illuminant(colour, name):
     return colour.SDS_ILLUMINANTS[name]
 
 
-def build(film, paper, heat_filter, tint=(0.0, 0.0, 0.0), filters_my=None):
-    import colour
+def view_weights(colour, illuminant_name):
+    """D50 (or other) x CIE 1931 CMFs -> XYZ (Y of the illuminant = 1) -> CAT02 -> linear sRGB."""
+    cmfs = resample(colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"])
+    view_ill = norm_mean(resample(illuminant(colour, illuminant_name)))
+    xyz_w = (view_ill @ cmfs) / (view_ill @ cmfs[:, 1])
+    srgb = colour.RGB_COLOURSPACES["sRGB"]
+    cat = colour.adaptation.matrix_chromatic_adaptation_VonKries(
+        xyz_w, colour.xy_to_XYZ(srgb.whitepoint), transform="CAT02")
+    to_rgb = srgb.matrix_XYZ_to_RGB @ cat
+    return (view_ill[:, None] * cmfs) / (view_ill @ cmfs[:, 1]) @ to_rgb.T
 
-    fd, pd = film["data"], paper["data"]
 
-    # 1. exposure: Mallett 2019 basis lit by the film's reference illuminant
+def film_part(colour, film):
+    """Exposure matrix, curves and couplers: shared by negative and positive film."""
+    fd = film["data"]
+    positive = film["info"]["type"] == "positive"
+    # Mallett 2019 basis lit by the film's reference illuminant
     ref = norm_mean(resample(illuminant(colour, film["info"]["reference_illuminant"])))
     basis = resample(colour.recovery.MSDS_BASIS_FUNCTIONS_sRGB_MALLETT2019)
     sens = 10.0 ** arr(fd["log_sensitivity"])
     a = (basis * ref[:, None]).T @ sens                    # rgb x layer
     mid = (ref * MIDGRAY) @ sens
     exposure_matrix = (a / mid[1]).T                        # layer x rgb, mid-grey green = 1
-
-    # 2. negative curves (min-subtracted, as spektrafilm develops them) and couplers
+    # curves min-subtracted, as spektrafilm develops them
     le = np.asarray(fd["log_exposure"], dtype=np.float64)
     curves = arr(fd["density_curves"]); curves -= curves.min(axis=0)
-    mdir = dir_matrix()
-    curves0 = curves_before_couplers(curves, le, mdir)
+    mdir = dir_matrix(positive)
+    curves0 = curves_before_couplers(curves, le, mdir, positive)
+    return {
+        "exposure_matrix": exposure_matrix.tolist(),
+        "log_exposure": [float(le[0]), float(le[-1]), int(le.size)],
+        "neg_curves": curves.tolist(), "neg_curves0": curves0.tolist(),
+        "dir_matrix": mdir.tolist(), "dir_diffusion_um": DIR_DIFFUSION_UM,
+    }, exposure_matrix
+
+
+def build_positive(film):
+    """Reversal film: no print. The slide's own dyes + base, viewed under its illuminant.
+    Spectra keep the negative layout: film dye in the 'paper' columns, print weights 0."""
+    import colour
+    base, exposure_matrix = film_part(colour, film)
+    fd = film["data"]
+    n = base["log_exposure"][2]
+    base.update(positive=True,
+                paper_log_exposure=base["log_exposure"], paper_curves=np.zeros((n, 3)).tolist())
+    dye, dbase = arr(fd["channel_density"]), arr(fd["base_density"])
+    V = view_weights(colour, film["info"]["viewing_illuminant"])
+    z = np.zeros_like(WL)
+    spectra = np.column_stack([dye, dbase, z, z, z, z, dye, dbase, V, z])
+    out = dict(base, spectra=spectra.tolist())
+    m = Model(out)
+    out["mid_grey_print"] = m.print_linear(m.negative(np.log10(exposure_matrix @ np.full(3, MIDGRAY)))).tolist()
+    return out
+
+
+def build(film, paper, heat_filter, tint=(0.0, 0.0, 0.0), filters_my=None):
+    import colour
+
+    fd, pd = film["data"], paper["data"]
+
+    base, exposure_matrix = film_part(colour, film)
 
     # 3. print: lamp x KG3 x dichroic filters x paper sensitivity
     lamp = norm_mean(blackbody(ENLARGER_K)) * heat_filter
@@ -200,24 +257,11 @@ def build(film, paper, heat_filter, tint=(0.0, 0.0, 0.0), filters_my=None):
     ple = np.asarray(pd["log_exposure"], dtype=np.float64)
     pcurves = cdf_model(ple, pd["density_curves_model"])
 
-    # 4. view: D50 x CMFs -> XYZ (Y of the illuminant = 1) -> CAT02 -> linear sRGB
-    cmfs = resample(colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"])
-    view_ill = norm_mean(resample(illuminant(colour, paper["info"]["viewing_illuminant"])))
-    xyz_w = (view_ill @ cmfs) / (view_ill @ cmfs[:, 1])
-    srgb = colour.RGB_COLOURSPACES["sRGB"]
-    cat = colour.adaptation.matrix_chromatic_adaptation_VonKries(
-        xyz_w, colour.xy_to_XYZ(srgb.whitepoint), transform="CAT02")
-    to_rgb = srgb.matrix_XYZ_to_RGB @ cat
-    V = (view_ill[:, None] * cmfs) / (view_ill @ cmfs[:, 1]) @ to_rgb.T
-
-    base = {
-        "exposure_matrix": exposure_matrix.tolist(),
-        "log_exposure": [float(le[0]), float(le[-1]), int(le.size)],
-        "neg_curves": curves.tolist(), "neg_curves0": curves0.tolist(),
-        "dir_matrix": mdir.tolist(), "dir_diffusion_um": DIR_DIFFUSION_UM,
+    V = view_weights(colour, paper["info"]["viewing_illuminant"])
+    base.update({
         "paper_log_exposure": [float(ple[0]), float(ple[-1]), int(ple.size)],
         "paper_curves": pcurves.tolist(),
-    }
+    })
     ndye, nbase = arr(fd["channel_density"]), arr(fd["base_density"])
     pdye, pbase = arr(pd["channel_density"]), arr(pd["base_density"])
 
@@ -260,13 +304,35 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data", help="spektrafilm src/spektrafilm/data")
     ap.add_argument("film")
-    ap.add_argument("paper")
+    ap.add_argument("paper", nargs="?", help="print paper (leave out for positive/slide film)")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--filters", nargs=2, type=float, metavar=("M", "Y"),
                     help="enlarger M and Y filters (Kodak CC) instead of solving for a neutral "
                          "mid-grey, e.g. spektrafilm's neutral_print_filters.json values")
     a = ap.parse_args()
-    film, paper = load_profile(a.data, a.film), load_profile(a.data, a.paper)
+    film = load_profile(a.data, a.film)
+    if film["info"]["type"] == "positive":
+        asset = build_positive(film)
+        head = {
+            "_doc": "Baked by desktop/make_spectral.py. Positive (slide) film, viewed directly: "
+                    "spectra columns as for negatives, with the film's dye C,M,Y | base in the "
+                    "paper columns, print weights 0. Wavelengths 380-780 nm, 5 nm.",
+            "film": film["info"]["name"], "paper": None,
+            "source": "https://github.com/andreavolpato/spektrafilm",
+            "copyright": film["metadata"]["copyright"],
+            "license": "CC BY-SA 4.0. Derived from spektrafilm profiles by Andrea Volpato "
+                       "(%s, profile version %s). Changes: baked into exposure matrix "
+                       "(Mallett 2019 basis under %s), min-subtracted positive curves and "
+                       "pre-coupler curves (spektrafilm positive-film DIR coupler matrix, acting "
+                       "on silver = max density - dye density), view weights %s x CIE 1931 "
+                       "2-degree with CAT02 to sRGB. Full text: LICENSE-spektrafilm.txt."
+                       % (a.film, film["metadata"]["version"], film["info"]["reference_illuminant"],
+                          film["info"]["viewing_illuminant"]),
+        }
+        return write(a.out, head, asset, "mid-grey slide (linear sRGB): %s" % np.round(asset["mid_grey_print"], 4))
+    if not a.paper:
+        ap.error("negative film needs a print paper")
+    paper = load_profile(a.data, a.paper)
     asset = build(film, paper, kg3(a.data), filters_my=a.filters)
     head = {
         "_doc": "Baked by desktop/make_spectral.py. See its docstring for the model. "
@@ -288,13 +354,17 @@ def main():
                       film["info"]["reference_illuminant"], ENLARGER_K,
                       asset["enlarger_filters_cmy"][1], asset["enlarger_filters_cmy"][2]),
     }
+    write(a.out, head, asset, "filters C/M/Y %s mid-grey print (linear sRGB): %s"
+          % (np.round(asset["enlarger_filters_cmy"], 2), np.round(asset["mid_grey_print"], 4)))
+
+
+def write(path, head, asset, summary):
     head.update(asset)
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w") as f:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
         json.dump(head, f, separators=(",", ":"))
         f.write("\n")
-    print("wrote", a.out, "filters C/M/Y", np.round(asset["enlarger_filters_cmy"], 2),
-          "mid-grey print (linear sRGB):", np.round(asset["mid_grey_print"], 4))
+    print("wrote", path, summary)
 
 
 if __name__ == "__main__":

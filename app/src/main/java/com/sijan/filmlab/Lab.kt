@@ -55,6 +55,7 @@ object Lab {
         "ultramax400" to "Colour Neg 400 (UltraMax-style)",
         "ektar100" to "Colour Neg 100 (Ektar-style)",
         "cine800t" to "Cine 800T (CineStill-style)",
+        "e100" to "Slide 100 (Ektachrome-style)",
     )
 
     /** Runs [work] on [io], then [then] with its result on the main thread. */

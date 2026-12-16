@@ -51,7 +51,7 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 | ultramax400_spectral | like Gold, a bit less warm, more grain | 14 (est.) |
 | ektar100_spectral | saturated, finest grain (slowest to develop) | 6 |
 | cine800t_spectral | Vision3 500T without remjet: tungsten, strong red halation | 14 |
-| e100 | clean, slightly cool slide | 8 |
+| e100_spectral | Ektachrome slide, viewed directly (no print) | 8 |
 | slide50 | contrasty, vivid slide | 8 |
 | tmax100 | very fine, even B&W | 8 |
 | tmax400 | fine B&W, smoother than Tri-X | 10 |
@@ -82,10 +82,13 @@ generic paper. A stock with a `"spectral"` asset uses measured data instead:
    negative's dye spectra and orange mask onto the paper's measured sensitivities. The
    paper's curves give its dye amounts, and its dye spectra viewed under D50 through the
    CIE 1931 observer give the final sRGB.
+5. **Slide film** (Ektachrome) has no print. Its couplers act on the first-developer silver
+   (max density minus dye density), and the film's own dyes and base are viewed under D50.
 
 `desktop/make_spectral.py` bakes this from [spektrafilm](https://github.com/andreavolpato/spektrafilm)
 profiles (Kodak Portra 160/400/800, Gold 200, UltraMax 400, Ektar 100, and Vision3 500T
-for CineStill 800T, all printed on Portra Endura paper) into
+for CineStill 800T, all printed on Portra Endura paper, plus Ektachrome 100, a slide viewed
+directly) into
 `app/src/main/assets/spectral/*.json`, so the phone only does per-pixel sums. That data is
 by Andrea Volpato under **CC BY-SA 4.0** (see `assets/spectral/LICENSE-spektrafilm.txt`;
 each asset's `license` field lists the changes). It stays CC BY-SA if you redistribute it.

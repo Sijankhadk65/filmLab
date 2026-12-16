@@ -4,6 +4,8 @@
 // exposes the paper's three layers; their measured curves give paper dye amounts; the
 // paper's dye spectra under D50, weighted by the CIE observer, give linear sRGB.
 // All spectral products are baked by desktop/make_spectral.py.
+// Reversal (slide) film skips the paper: uDirect = 1 views the film's own dyes, which the
+// asset stores in the paper columns.
 precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(rgba16f, binding = 0) readonly uniform image2D uTrans;
@@ -18,6 +20,7 @@ struct Sample {
 layout(std430, binding = 4) readonly buffer Spectra { Sample s[]; };
 uniform ivec2 uSize;
 uniform int uSamples;
+uniform int uDirect;
 uniform vec3 uGrid;          // paper log-exposure grid: first, step, count
 const float LOG2_10 = 3.321928;
 
@@ -37,10 +40,13 @@ void main() {
     if (p.x >= uSize.x || p.y >= uSize.y) return;
     vec3 T = imageLoad(uTrans, p).rgb;
     vec3 D = -log2(max(T, vec3(1e-6))) * 0.30103;
-    vec3 raw = vec3(0.0);
-    for (int i = 0; i < uSamples; i++)
-        raw += s[i].expose.rgb * exp2(-LOG2_10 * (dot(D, s[i].neg.rgb) + s[i].neg.w));
-    vec3 Dp = curve(2, log2(max(raw, vec3(1e-10))) * 0.30103);
+    vec3 Dp = D;
+    if (uDirect == 0) {
+        vec3 raw = vec3(0.0);
+        for (int i = 0; i < uSamples; i++)
+            raw += s[i].expose.rgb * exp2(-LOG2_10 * (dot(D, s[i].neg.rgb) + s[i].neg.w));
+        Dp = curve(2, log2(max(raw, vec3(1e-10))) * 0.30103);
+    }
     vec3 v = vec3(0.0);
     for (int i = 0; i < uSamples; i++)
         v += s[i].view.rgb * exp2(-LOG2_10 * (dot(Dp, s[i].paper.rgb) + s[i].paper.w));

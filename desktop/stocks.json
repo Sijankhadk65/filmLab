@@ -45,11 +45,9 @@
       "halation": {"strength": 0.35, "radius_um": 260, "threshold": 1.2, "tint": [1.0, 0.18, 0.05]}
     },
     {
-      "id": "e100", "name": "Slide 100 (Ektachrome-style)", "type": "color",
-      "sens": [[1.02, -0.02, 0.0], [-0.02, 1.04, -0.02], [0.0, -0.04, 1.04]],
-      "neg_dmax": [1.5, 1.5, 1.5], "neg_gamma": [0.70, 0.70, 0.71], "fog": 0.04,
+      "id": "e100_spectral", "name": "Slide 100 (Ektachrome, spectral)", "type": "color",
+      "spectral": "spectral/kodak_ektachrome_100.json",
       "rms_granularity": 8, "layer_grain": [1.0, 0.95, 1.15], "grain_spread": 0.40, "optics_um": 3.0,
-      "print_dmax": 2.4, "print_gamma": 2.1, "tint": [-0.02, 0.0, 0.04], "saturation": 1.12,
       "halation": {"strength": 0.03, "radius_um": 150, "threshold": 2.5, "tint": [1.0, 0.3, 0.1]}
     },
     {

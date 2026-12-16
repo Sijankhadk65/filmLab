@@ -4,6 +4,7 @@
 // sensitivities, see desktop/make_spectral.py) -> log exposure -> first-pass density from
 // the measured characteristic curves -> DIR-coupler inhibitor released by that density.
 // The inhibitor is diffused by blur.comp, then couple.comp develops the final density.
+// In reversal (slide) film the inhibitor comes from the first-developer silver, Dmax - D.
 precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(rgba16f, binding = 0) readonly uniform image2D uLinear;
@@ -16,6 +17,8 @@ uniform float uExpScale;
 uniform mat3 uSens;          // layer exposure = uSens * rgb, mid-grey green = 1
 uniform mat3 uDir;           // inhibitor (log E) received = density * uDir  (donor row, receiver column)
 uniform vec3 uGrid;          // log-exposure grid: first, step, count
+uniform int uPositive;       // 1 = reversal film
+uniform vec3 uDmax;          // max density per layer (reversal film)
 uniform vec3 uHaloTint;
 uniform float uHaloStrength;
 
@@ -35,5 +38,6 @@ void main() {
     vec3 logE = log2(max(uSens * max(rgb, vec3(0.0)), vec3(1e-10))) * 0.30103;
     vec3 D = curve(0, logE);
     imageStore(uLogE, p, vec4(logE, 1.0));
-    imageStore(uInhibit, p, vec4(D * uDir, 1.0));
+    vec3 silver = uPositive == 1 ? uDmax - D : D;
+    imageStore(uInhibit, p, vec4(silver * uDir, 1.0));
 }

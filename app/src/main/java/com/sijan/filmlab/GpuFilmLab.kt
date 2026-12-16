@@ -214,6 +214,7 @@ class GpuFilmLab(private val ctx: Context) {
             bindTex(4, texCurves)
             u2i("uSize", w, h); u1f("uExpScale", expScale); mat3("uSens", stock.sens); mat3("uDir", sp.dir)
             u3f("uGrid", sp.negGrid); u3f("uHaloTint", stock.halTint); u1f("uHaloStrength", stock.halStrength)
+            u1i("uPositive", if (sp.positive) 1 else 0); u3f("uDmax", sp.dmax)
             dispatch(w, h); checkGl("expose")
             // DIR inhibitors diffuse a few tens of um before they act (texA is free now)
             blur(texC, texA, w, h, (sp.dirDiffusionUm / umPerPx).toFloat())
@@ -275,6 +276,7 @@ class GpuFilmLab(private val ctx: Context) {
             img(0, trans, READ_ONLY, GLES30.GL_RGBA16F); img(1, texOut, WRITE_ONLY, GLES30.GL_RGBA8)
             bindTex(4, texCurves)
             u2i("uSize", w, h); u1i("uSamples", sp.samples); u3f("uGrid", sp.paperGrid)
+            u1i("uDirect", if (sp.positive) 1 else 0)
             dispatch(w, h); checkGl("print")
             GLES30.glDeleteBuffers(1, buf, 0)
         }

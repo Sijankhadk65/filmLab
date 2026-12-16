@@ -138,7 +138,8 @@ def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None
     if spec:
         m, dir_um = spec
         LE = np.log10(np.maximum(np.maximum(E, 0) @ m.A.T, 1e-10))
-        inhibit = (m.lut(LE, m.le, m.curve) @ m.mdir).astype(np.float32)
+        d1 = m.lut(LE, m.le, m.curve)
+        inhibit = ((m.dmax - d1 if m.positive else d1) @ m.mdir).astype(np.float32)
         inhibit = cv2.GaussianBlur(inhibit, (0, 0), dir_um / um_per_px)   # DIR couplers diffuse
         D = np.maximum(m.lut(LE - inhibit, m.le, m.curve0), 0).astype(np.float32)
     else:
