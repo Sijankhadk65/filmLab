@@ -28,6 +28,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 
 - `local.properties` (git-ignored) needs `sdk.dir=$ANDROID_HOME`.
 - The app writes **no logcat output**: all status and errors go to the `status` TextView.
+  On the camera screen that is a small pill over the viewfinder: notes fade after 2.5 s
+  (alpha 0 but still in the tree), errors stay.
   To read it headlessly: `adb shell uiautomator dump /sdcard/ui.xml` and grep
   `com.sijan.filmlab:id/status`.
   The camera screen's live meter line keeps changing, so a dump there may print
@@ -57,7 +59,7 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 
 | File | Role |
 |---|---|
-| `MainActivity.kt` | Camera screen, **capture only**: viewfinder, shutter (DNG plus negative), last-shot thumbnail, Darkroom button, and the capture controls (focus, WB, ISO, shutter, EV, flash: a row of buttons, one Auto switch + slider panel). The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
+| `MainActivity.kt` | Camera screen, **capture only**: viewfinder, centred shutter (DNG plus negative), last-shot thumbnail with a shot-count badge (tap: Darkroom, long press: latest shot), and the capture controls (focus, WB, ISO, shutter, EV, flash: a row of buttons, one Auto switch + slider panel). The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
 | `Dials.kt` | Custom views: `DialView`, a camera-style command dial (a curved drum scale under a fixed index mark; drag or fling, snaps and ticks haptically per step, a tap beside the mark moves one step, greyed in Auto). Used for every camera and Develop setting. `ExposureMeterView` is the viewfinder-style −3…+3 exposure scale. |
 | `CaptureSettings.kt` | Immutable capture settings, saved in SharedPreferences `camera`, plus the 1/3-stop ISO and shutter scales and the AWB preset list. |
 | `Lab.kt` | Process-wide singleton. It owns the GPU thread (with `GpuFilmLab`), the `io` executor (every `Negatives` call, in order, so `markDeveloped` can't run before `save`), the in-memory `cached` last frame, and the **one** develop `Job` at a time. Activities register as `Lab.Listener` in onResume/onPause. A develop survives leaving the screen that started it. |

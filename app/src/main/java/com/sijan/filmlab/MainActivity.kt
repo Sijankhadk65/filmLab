@@ -7,6 +7,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.SurfaceTexture
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.ForegroundColorSpan
 import android.view.OrientationEventListener
 import android.view.TextureView
 import android.view.View
@@ -33,7 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewfinder: TextureView
     private lateinit var status: TextView
     private lateinit var shutter: Button
-    private lateinit var darkroomBtn: Button
+    private lateinit var badge: TextView
     private lateinit var lastShot: ImageView
     private lateinit var meter: TextView
     private lateinit var meterScale: ExposureMeterView
@@ -59,7 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var orientation: OrientationEventListener
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) maybeOpenCamera() else status.text = "Camera permission is needed to shoot."
+        if (ok) maybeOpenCamera() else note("Camera permission is needed to shoot.", error = true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +73,7 @@ class MainActivity : AppCompatActivity() {
         viewfinder = findViewById(R.id.viewfinder)
         status = findViewById(R.id.status)
         shutter = findViewById(R.id.shutter)
-        darkroomBtn = findViewById(R.id.darkroom)
+        badge = findViewById(R.id.badge)
         lastShot = findViewById(R.id.lastShot)
         meter = findViewById(R.id.meter)
         meterScale = findViewById(R.id.meterScale)
@@ -87,8 +91,9 @@ class MainActivity : AppCompatActivity() {
         refreshControls()
 
         shutter.setOnClickListener { shoot() }
-        darkroomBtn.setOnClickListener { startActivity(Intent(this, DarkroomActivity::class.java)) }
-        lastShot.setOnClickListener { lastId?.let { startActivity(DevelopActivity.intent(this, it)) } }
+        // The thumbnail is the way into the Darkroom; a long press opens the latest shot.
+        lastShot.setOnClickListener { startActivity(Intent(this, DarkroomActivity::class.java)) }
+        lastShot.setOnLongClickListener { lastId?.let { startActivity(DevelopActivity.intent(this, it)) }; lastId != null }
 
         orientation = object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
@@ -123,7 +128,7 @@ class MainActivity : AppCompatActivity() {
         if (camera != null || !viewfinder.isAvailable) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         val cam = CameraController(this, viewfinder) { msg ->
-            runOnUiThread { status.text = msg; shooting = false; shutter.isEnabled = true }
+            runOnUiThread { note(msg, error = true); shooting = false; shutter.isEnabled = true }
         }
         camera = cam
         cam.open()
@@ -169,14 +174,14 @@ class MainActivity : AppCompatActivity() {
     private fun onControl(name: String) {
         val cam = camera
         if (name == "flash") {
-            if (cam == null || !cam.hasFlash) { status.text = "This camera has no flash."; return }
+            if (cam == null || !cam.hasFlash) { note("This camera has no flash."); return }
             change(settings.copy(flash = !settings.flash)); return
         }
         if ((name == "iso" || name == "shutter") && cam?.supportsManualSensor == false) {
-            status.text = "This camera has no manual exposure."; return
+            note("This camera has no manual exposure."); return
         }
         if (name == "focus" && cam != null && cam.minFocusDiopters <= 0f) {
-            status.text = "This lens has fixed focus."; return
+            note("This lens has fixed focus."); return
         }
         open = if (open == name) null else name
         refreshControls()
@@ -282,16 +287,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshControls() {
         val s = settings
-        ctl["focus"]?.text = "Focus\n" + if (s.focusManual) focusText(s.focusDiopters) else "Auto"
-        ctl["wb"]?.text = "WB\n" + wbText(s.awbMode)
-        ctl["iso"]?.text = "ISO\n" + if (s.isoManual) "${s.iso}" else "Auto"
-        ctl["shutter"]?.text = "Shutter\n" + if (s.shutterManual) CaptureSettings.shutterText(s.shutterNs) else "Auto"
-        ctl["ev"]?.text = "EV\n" + if (s.isoManual && s.shutterManual) "—" else CaptureSettings.evText(s.ev.toDouble())
-        ctl["flash"]?.text = "Flash\n" + if (s.flash) "On" else "Off"
-        for ((name, v) in ctl) v.setBackgroundColor(if (name == open) 0xFF4A3A2E.toInt() else 0xFF1D1A17.toInt())
+        setCtl("focus", "Focus", if (s.focusManual) focusText(s.focusDiopters) else "A", s.focusManual)
+        setCtl("wb", "WB", if (s.awbMode in awbPresets.map { it.first }) wbText(s.awbMode) else "A", s.awbMode in awbPresets.map { it.first })
+        setCtl("iso", "ISO", if (s.isoManual) "${s.iso}" else "A", s.isoManual)
+        setCtl("shutter", "Shutter", if (s.shutterManual) CaptureSettings.shutterText(s.shutterNs) else "A", s.shutterManual)
+        setCtl("ev", "EV", if (s.isoManual && s.shutterManual) "—" else CaptureSettings.evText(s.ev.toDouble()), s.evThirds != 0)
+        setCtl("flash", "Flash", if (s.flash) "On" else "Off", s.flash)
         val o = open
         panel.visibility = if (o == null) View.GONE else View.VISIBLE
-        status.maxLines = if (o == null) 3 else 1      // room for the dial
         if (o != null) {
             panelAuto.visibility = if (o == "ev") View.GONE else View.VISIBLE
             when (o) {
@@ -306,6 +309,48 @@ class MainActivity : AppCompatActivity() {
             syncDial()
         }
         showMeter(force = true)
+    }
+
+    /**
+     * One control: a small muted caption over its value. Auto values are muted, manual ones
+     * bright, and the control whose dial is open is in the accent colour.
+     */
+    private fun setCtl(name: String, caption: String, value: String, manual: Boolean) {
+        val v = ctl[name] ?: return
+        val dp = resources.displayMetrics.density
+        val color = when { name == open -> 0xFFE06A3A.toInt(); manual -> 0xFFF3E9D8.toInt(); else -> 0xFF8A7F70.toInt() }
+        v.text = SpannableStringBuilder().apply {
+            append(caption.uppercase(), AbsoluteSizeSpan((9 * dp).toInt()), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(if (name == open) 0xFFE06A3A.toInt() else 0xFF8A7F70.toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append("\n")
+            val st = length
+            append(value)
+            setSpan(AbsoluteSizeSpan((13 * dp).toInt()), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(color), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    // ------------------------------------------------------------------ messages
+
+    private val hideRunnable = Runnable { hideNote() }
+
+    /**
+     * A small message over the bottom of the viewfinder. Information fades out by itself;
+     * errors stay until the next shot or message.
+     */
+    private fun note(msg: String, error: Boolean = false, sticky: Boolean = false) {
+        status.removeCallbacks(hideRunnable)
+        status.text = msg
+        status.setTextColor(if (error) 0xFFF0A080.toInt() else 0xFFE8DCC8.toInt())
+        status.animate().cancel()
+        status.animate().alpha(1f).setDuration(150).start()
+        if (!error && !sticky) status.postDelayed(hideRunnable, 2500)
+    }
+
+    private fun hideNote() {
+        status.removeCallbacks(hideRunnable)
+        status.animate().cancel()
+        status.animate().alpha(0f).setDuration(300).start()
     }
 
     /**
@@ -334,7 +379,8 @@ class MainActivity : AppCompatActivity() {
     private fun refreshDarkroom() {
         Lab.fromIo({ n -> n.list().firstOrNull()?.let { it to BitmapFactory.decodeFile(it.cover.path) } to n.count() }) { (latest, count) ->
             if (isDestroyed) return@fromIo
-            darkroomBtn.text = if (count == 0) "Darkroom" else "Darkroom ($count)"
+            badge.text = if (count > 99) "99+" else "$count"
+            badge.visibility = if (count == 0) View.GONE else View.VISIBLE
             // Don't replace a fresher thumbnail from a shot whose negative is still being written.
             if (latest != null && (lastId == null || latest.first.id >= lastId!!)) {
                 lastId = latest.first.id; lastShot.setImageBitmap(latest.second)
@@ -349,7 +395,10 @@ class MainActivity : AppCompatActivity() {
         val rotation = (cam.sensorOrientation + deviceDeg) % 360
         val id = Negatives.newId()
         val thumb: Bitmap? = viewfinder.getBitmap(240, 320)
-        status.text = "Exposing…"
+        // a quick blink of the viewfinder says the shot was taken
+        viewfinder.animate().alpha(0.2f).setDuration(60).withEndAction { viewfinder.animate().alpha(1f).setDuration(220).start() }.start()
+        // Only long exposures say anything while the shutter is open.
+        if (settings.shutterManual && settings.shutterNs >= 500_000_000L) note("Exposing…", sticky = true)
         cam.capture { image, captureResult, shot ->
             try {
                 val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv)
@@ -360,21 +409,18 @@ class MainActivity : AppCompatActivity() {
                 Lab.io.execute {
                     val err = try { Lab.negatives.save(id, frame, thumb); null } catch (e: Exception) { e.message ?: e.toString() }
                     runOnUiThread {
-                        if (err != null) status.text = "Negative not kept ($err). You can still develop it until you shoot again."
+                        if (err != null) note("Negative not kept ($err). You can still develop it until you shoot again.", error = true)
                         refreshDarkroom()
                     }
                 }
                 runOnUiThread {
                     shooting = false; shutter.isEnabled = true
                     lastId = id; lastShot.setImageBitmap(thumb)
-                    val info = "ISO ${shot.iso} · ${CaptureSettings.shutterText(shot.exposureNs)} · " +
-                        CaptureSettings.evText(shot.offsetEv.toDouble()) + " EV" + if (shot.flash) " · flash" else ""
-                    status.text = if (dngError != null) "DNG not saved: $dngError"
-                        else "Shot saved ($info). Tap the thumbnail to develop it, or open the Darkroom."
+                    if (dngError != null) note("DNG not saved: $dngError", error = true) else hideNote()
                 }
             } catch (e: Exception) {
                 image.close()
-                runOnUiThread { status.text = "Error: ${e.message}"; shooting = false; shutter.isEnabled = true }
+                runOnUiThread { note("Error: ${e.message}", error = true); shooting = false; shutter.isEnabled = true }
             }
         }
     }
