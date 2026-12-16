@@ -66,7 +66,7 @@
             android:layout_height="wrap_content"
             android:textColor="#E8DCC8"
             android:textSize="13sp"
-            android:text="Point, then press the shutter. Each shot saves a DNG and a developed JPEG." />
+            android:text="Point, then press the shutter. Each shot saves a DNG and keeps the negative, so you can develop it now or later from the Darkroom." />
 
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
 
@@ -77,12 +77,20 @@
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/redevelop"
+                android:id="@+id/darkroom"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:text="Darkroom" />
+
+            <Button
+                android:id="@+id/develop"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
                 android:enabled="false"
-                android:text="Re-develop last" />
+                android:text="Develop" />
 
             <Button
                 android:id="@+id/shutter"

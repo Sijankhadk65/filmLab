@@ -7,7 +7,9 @@ model of silver-halide grains, not a noise overlay.
 
 1. **Capture.** Camera2 grabs one `RAW_SENSOR` frame from the main camera (4080×3072
    Bayer, 10-bit). HDR+, Night Sight, tone mapping, denoise and sharpening all stay out of
-   it. The untouched data is saved as a **DNG** in `Pictures/FilmLab`.
+   it. The untouched data is saved as a **DNG** in `Pictures/FilmLab`, and the exact frame
+   (Bayer data plus calibration) is kept in app storage as a **negative**. Nothing is
+   developed yet: you develop it now or later, as often as you like, from the Darkroom.
 2. **Normalize.** Applies the sensor's black and white levels, lens-shading gains and
    white-balance gains. That's calibration only; none of Google's "look" gets in.
 3. **Demosaic.** Malvar-He-Cutler 5×5, then the sensor's colour matrix to linear sRGB.
@@ -61,8 +63,13 @@ the JSON. The phone app and the desktop tool read the same file.
 4. Plug the phone in and press **Run ▶**.
 
 On the phone:
-- Pick a stock, then shoot. You get a DNG plus a developed JPEG.
-- **Re-develop last** runs the same negative again with a different stock, EV or grain.
+- **Shoot.** You get a DNG and a stored negative, in about a second. You can keep shooting
+  while something else develops.
+- **Develop** develops the selected negative with the current stock, EV and grain. A new
+  shot is selected automatically.
+- **Darkroom** lists every kept negative with a thumbnail and the stocks it has been
+  developed with. Tap one to select it, then Develop. Long-press to delete it (its DNG
+  and JPEGs stay). Each negative takes about 25 MB of app storage.
 - **Grain size** scales the crystal radius (1.0× is the calibrated stock).
 
 ## Desktop tool (`desktop/`)
@@ -86,6 +93,7 @@ app/src/main/java/com/sijan/filmlab/
   RawFrame.kt           Bayer data + calibration metadata, meter
   GpuFilmLab.kt         EGL context + 7-pass compute pipeline
   FilmStock.kt          stock model, grain-size solver, print colour timing
+  Negatives.kt          kept negatives (exact RawFrame on disk) for developing later
   Saver.kt              DNG + JPEG to MediaStore
   MainActivity.kt       UI
 app/src/main/assets/shaders/*.comp

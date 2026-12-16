@@ -31,6 +31,12 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   To read it headlessly: `adb shell uiautomator dump /sdcard/ui.xml` and grep
   `com.sijan.filmlab:id/status`.
 - Output goes to `/sdcard/Pictures/FilmLab/` as `FILM_<stamp>.dng` and `FILM_<stamp>_<stock>.jpg`.
+  `<stamp>` is `yyyyMMdd_HHmmss_SSS`, which is also the negative id.
+- Inspect negatives with `adb shell run-as com.sijan.filmlab ls -la files/negatives`.
+- Why negatives are not re-read from the DNG: `RawFrame` needs the Camera2 dynamic
+  black level, WB gains, CCM and lens-shading map. `DngCreator` stores lens shading as a
+  GainMap opcode, and the other values don't round-trip exactly. Parsing the DNG would change
+  the colour pipeline's inputs.
 - Baseline (2026-12-16, Pixel 7 Pro): first capture with Portra 400 ran in about 36 s and
   made 21.2 billion grains. No GL errors.
 
@@ -38,12 +44,13 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 
 | File | Role |
 |---|---|
-| `MainActivity.kt` | UI (stock spinner, EV/grain sliders, shutter, re-develop). Runs all GPU work on one `darkroom` single-thread executor. |
+| `MainActivity.kt` | UI: stock spinner, EV/grain sliders, shutter, Darkroom list dialog, Develop. The shutter **only captures** (DNG plus negative). Developing is a separate action on the selected negative. GPU work runs on the `darkroom` single-thread executor. Negative-store writes run in order on the `io` executor, so `markDeveloped` can't run before `save`. Shooting and developing run independently. |
 | `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
 | `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
 | `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). |
-| `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`. |
+| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, plus `developed` stock list), `<id>.jpg` (viewfinder thumbnail). The JSON is written last and marks the negative complete. |
+| `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`, named `<id>.dng` / `<id>_<stock>.jpg`. |
 
 ### GPU pipeline (`GpuFilmLab.develop`, shaders in `app/src/main/assets/shaders/`)
 
