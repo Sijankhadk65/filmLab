@@ -125,7 +125,7 @@ class GpuFilmLab(private val ctx: Context) {
         val t0 = System.nanoTime()
         val w = f.width; val h = f.height
         val umPerPx = FilmStock.FRAME_WIDTH_UM / w
-        val expScale = f.meterScale(ev)
+        val expScale = f.meterScale(ev + f.captureEv)
         val textures = ArrayList<Int>()
         fun keep(t: Int) = t.also { textures.add(it) }
 

@@ -30,6 +30,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 - The app writes **no logcat output**: all status and errors go to the `status` TextView.
   To read it headlessly: `adb shell uiautomator dump /sdcard/ui.xml` and grep
   `com.sijan.filmlab:id/status`.
+  The camera screen's live meter line keeps changing, so a dump there may print
+  "could not get idle state" and return a stale tree. Dump again after a second.
 - Output goes to `/sdcard/Pictures/FilmLab/` as `FILM_<stamp>.dng` and `FILM_<stamp>_<stock>.jpg`.
   `<stamp>` is `yyyyMMdd_HHmmss_SSS`, which is also the negative id.
 - **Owner decision (2026-12-16): after a successful develop, the source is deleted.** That's
@@ -55,16 +57,17 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 
 | File | Role |
 |---|---|
-| `MainActivity.kt` | Camera screen, **capture only**: viewfinder, shutter (DNG plus negative), last-shot thumbnail, Darkroom button. The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
+| `MainActivity.kt` | Camera screen, **capture only**: viewfinder, shutter (DNG plus negative), last-shot thumbnail, Darkroom button, and the capture controls (focus, WB, ISO, shutter, EV, flash: a row of buttons, one Auto switch + slider panel). The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
+| `CaptureSettings.kt` | Immutable capture settings, saved in SharedPreferences `camera`, plus the 1/3-stop ISO and shutter scales and the AWB preset list. |
 | `Lab.kt` | Process-wide singleton. It owns the GPU thread (with `GpuFilmLab`), the `io` executor (every `Negatives` call, in order, so `markDeveloped` can't run before `save`), the in-memory `cached` last frame, and the **one** develop `Job` at a time. Activities register as `Lab.Listener` in onResume/onPause. A develop survives leaving the screen that started it. |
 | `DarkroomActivity.kt` | Gallery: a `GridView` of every shot, undeveloped or developed (cover = latest develop preview, else the viewfinder thumb), with a job banner and per-tile progress. Long-press starts multi-select. Delete calls `Lab.deleteShots`, which removes the negative files plus the DNG and all JPEGs found in MediaStore by name prefix (`Saver.find`). Files the app no longer owns (e.g. after uninstall/reinstall) go through `MediaStore.createDeleteRequest`. |
 | `DevelopActivity.kt` | One negative: preview, stock/EV/grain (remembered in SharedPreferences `develop`) and Develop. Tapping the preview opens the full JPEG via `ACTION_VIEW`. Once the negative is gone (developed), the controls are hidden. |
-| `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
-| `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
+| `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult, Shot)`. The viewfinder always runs AE. Its ISO × time without the compensation is `meterRef`, and `plan()` derives a manual shot's other value from it (ISO or shutter priority) plus its offset from auto, in stops. Flash in AE runs a precapture trigger first, with a 2 s fallback. |
+| `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift), `captureEv`, and the centre-weighted log meter (`meterScale(ev)`). Develop meters with `ev + captureEv`. **Owner decision (2026-12-16):** capture exposure carries through to the develop, so a shot 1 stop under auto develops 1 stop darker. Negatives without `captureEv` read as 0. |
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
 | `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). A stock with `"spectral"` gets a `Spectral` and skips the parametric fields. |
 | `Spectral.kt` | Loads a baked spectral asset (`assets/spectral/*.json`, made by `desktop/make_spectral.py` from spektrafilm profiles): exposure matrix, curve texture (rows: negative, negative before DIR couplers, paper), DIR matrix, and an SSBO of 81 wavelength samples. |
-| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
+| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, `captureEv`, plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
 | `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`, named `<id>.dng` / `<id>_<stock>.jpg`. |
 
 ### GPU pipeline (`GpuFilmLab.develop`, shaders in `app/src/main/assets/shaders/`)

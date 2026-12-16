@@ -32,6 +32,67 @@
             android:textSize="13sp"
             android:text="Point, then press the shutter. Each shot saves a DNG and keeps the negative for the Darkroom." />
 
+        <TextView
+            android:id="@+id/meter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="#B8AC98"
+            android:textSize="12sp"
+            android:fontFamily="monospace" />
+
+        <LinearLayout
+            android:id="@+id/controls"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/ctlFocus" style="@style/Control" />
+            <TextView android:id="@+id/ctlWb" style="@style/Control" />
+            <TextView android:id="@+id/ctlIso" style="@style/Control" />
+            <TextView android:id="@+id/ctlShutter" style="@style/Control" />
+            <TextView android:id="@+id/ctlEv" style="@style/Control" />
+            <TextView android:id="@+id/ctlFlash" style="@style/Control" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/panelLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textColor="#E8DCC8"
+                    android:textSize="14sp" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/panelAuto"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Auto"
+                    android:textColor="#E8DCC8" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/panelSlider"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
 
         <LinearLayout

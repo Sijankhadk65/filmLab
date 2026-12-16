@@ -15,6 +15,8 @@ model of silver-halide grains, not a noise overlay.
    white-balance gains. That's calibration only; none of Google's "look" gets in.
 3. **Demosaic.** Malvar-He-Cutler 5×5, then the sensor's colour matrix to linear sRGB.
 4. **Meter.** Centre-weighted log average, like a lab scanner (adjust with the EV slider).
+   The capture exposure carries through: a shot taken 1 stop under auto (EV compensation,
+   or manual ISO/shutter) develops 1 stop darker. Auto shots develop as before.
 5. **Halation.** Bright highlights are blurred and fed back into the red-sensitive layer,
    the way light reflects off the film base. That's where CineStill's red glow comes from.
 6. **Expose the emulsion.** Linear light goes through the stock's spectral-sensitivity
@@ -39,6 +41,25 @@ model of silver-halide grains, not a noise overlay.
 Everything after the capture runs as OpenGL ES 3.1 compute shaders on the Tensor G2 GPU
 (`app/src/main/assets/shaders`). The grain pass is tiled so the GPU watchdog never
 trips. Expect roughly **20–60 s per frame**, which is the real work of billions of grains.
+
+## Camera controls
+
+The row under the viewfinder sets how the next shot is taken. Tap a control to open its
+panel (Auto switch plus a slider); Flash toggles. Settings are remembered.
+
+| Control | Auto | Manual |
+|---|---|---|
+| Focus | continuous AF | lens distance, ∞ to the closest focus |
+| WB | auto white balance | camera presets: Daylight, Cloudy, Shade, Twilight, Tungsten, fluorescent |
+| ISO | from auto exposure | 1/3-stop ISO; the shutter follows (ISO priority) |
+| Shutter | from auto exposure | 1/3-stop speeds up to 30 s; the ISO follows (shutter priority) |
+| EV | exposure compensation ±3 in 1/3 stops; used unless ISO and shutter are both manual | |
+| Flash | off | on: pre-flash metering in auto exposure, a full flash in manual |
+
+With ISO or shutter manual, the shot's settings are computed from the viewfinder's auto
+exposure. The meter line shows what the shot will use and how many stops that is from auto,
+and the negative records it as `captureEv`. White balance needs nothing extra: the RAW
+pipeline already uses the shot's own white-balance gains.
 
 ## Stocks (`app/src/main/assets/stocks.json`)
 
@@ -157,7 +178,8 @@ app/src/main/java/com/sijan/filmlab/
   Negatives.kt          kept negatives (exact RawFrame on disk) for developing later
   Saver.kt              DNG + JPEG to MediaStore
   Lab.kt                app-wide darkroom: GPU thread, develop job, negative store
-  MainActivity.kt       camera screen (capture only)
+  MainActivity.kt       camera screen (capture only) and its controls
+  CaptureSettings.kt    focus/WB/ISO/shutter/EV/flash settings, saved in prefs
   DarkroomActivity.kt   gallery of negatives
   DevelopActivity.kt    develop one negative (stock, EV, grain)
 app/src/main/assets/shaders/*.comp

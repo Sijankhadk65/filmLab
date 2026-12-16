@@ -88,6 +88,7 @@ class Negatives(ctx: Context) {
             if (f.shading != null) put("shading", floats(f.shading))
             put("shadingCols", f.shadingCols); put("shadingRows", f.shadingRows)
             put("rotation", f.rotation)
+            put("captureEv", f.captureEv.toDouble())
             put("developed", JSONArray())
         }
         writeMeta(id, m)
@@ -108,6 +109,7 @@ class Negatives(ctx: Context) {
             floats(m.getJSONArray("gains")), floats(m.getJSONArray("ccm")),
             m.optJSONArray("shading")?.let { floats(it) }, m.getInt("shadingCols"), m.getInt("shadingRows"),
             m.getInt("rotation"),
+            m.optDouble("captureEv", 0.0).toFloat(),   // older negatives: auto exposure
         )
     }
 

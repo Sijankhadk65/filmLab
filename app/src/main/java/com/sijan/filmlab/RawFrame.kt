@@ -30,6 +30,8 @@ class RawFrame(
     val shadingCols: Int,
     val shadingRows: Int,
     val rotation: Int,             // degrees to rotate the output for display
+    /** Stops this shot was exposed away from auto exposure (EV compensation or manual ISO/shutter). */
+    val captureEv: Float = 0f,
 ) {
     private fun sample(x: Int, y: Int): Float {
         val raw = data.getShort(y * rowStride + x * 2).toInt() and 0xFFFF
@@ -37,7 +39,10 @@ class RawFrame(
         return ((raw - b) / (white - b)).coerceIn(0f, 1f)
     }
 
-    /** Centre-weighted log-average meter, like a lab scanner's auto exposure. */
+    /**
+     * Centre-weighted log-average meter, like a lab scanner's auto exposure. The develop adds
+     * [captureEv] to [ev] so a deliberately under/over-exposed shot stays that way.
+     */
     fun meterScale(ev: Float): Float {
         val clip = minOf(gains[0], minOf(gains[1], gains[2]), gains[3])
         var sum = 0.0; var n = 0
@@ -65,7 +70,7 @@ class RawFrame(
     }
 
     companion object {
-        fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int): RawFrame {
+        fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f): RawFrame {
             val plane = image.planes[0]
             val src = plane.buffer.duplicate()
             val data = ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
@@ -105,7 +110,7 @@ class RawFrame(
 
             return RawFrame(
                 image.width, image.height, data, plane.rowStride, sx, sy, black, white, gains, ccm,
-                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation
+                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv
             )
         }
     }
