@@ -48,7 +48,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   made 21.2 billion grains. No GL errors.
 - Spectral baseline (2026-12-16, Pixel 7 Pro): Portra 400 spectral, -1 EV, developed in
   25 s with 10.5 billion grains. No GL errors. Ektar 100 spectral: 56 s, 29.2 billion grains (finer grain
-  means more grains).
+  means more grains). E100 spectral (slide): 87 s, 60.6 billion grains. In a slide the
+  dark areas are the dense ones, so dark scenes make the most grains and develop slowest.
 
 ## Architecture (`app/src/main/java/com/sijan/filmlab/`)
 
