@@ -24,12 +24,6 @@
         android:contentDescription="Developed photo (tap to open full size)"
         android:scaleType="fitCenter" />
 
-    <ProgressBar
-        android:id="@+id/progress"
-        style="@style/ThinProgress"
-        android:progressDrawable="@drawable/thin_progress"
-        android:visibility="invisible" />
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -57,17 +51,11 @@
         <com.sijan.filmlab.DialView android:id="@+id/grain" android:layout_width="match_parent"
             android:layout_height="78dp" />
 
-        <Button
+        <com.sijan.filmlab.DevelopButton
             android:id="@+id/develop"
             android:layout_width="220dp"
-            android:layout_height="52dp"
+            android:layout_height="56dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/pill_button"
-            android:letterSpacing="0.14"
-            android:stateListAnimator="@null"
-            android:text="Develop"
-            android:textColor="#F3E9D8"
-            android:textSize="13sp" />
+            android:layout_marginTop="10dp" />
     </LinearLayout>
 </LinearLayout>

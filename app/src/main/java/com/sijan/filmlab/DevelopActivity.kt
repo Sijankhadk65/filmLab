@@ -7,9 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.Button
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
@@ -31,9 +29,8 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private lateinit var stockDial: DialView
     private lateinit var evBar: DialView
     private lateinit var grainBar: DialView
-    private lateinit var progress: ProgressBar
     private lateinit var status: TextView
-    private lateinit var developBtn: Button
+    private lateinit var developBtn: DevelopButton
 
     private val ev get() = (evBar.value - 9) / 3f
     private val grain get() = 0.5f + grainBar.value * 0.1f
@@ -47,7 +44,7 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         stockDial = findViewById(R.id.stock)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         evBar = findViewById(R.id.ev); grainBar = findViewById(R.id.grain)
-        progress = findViewById(R.id.progress); status = findViewById(R.id.status)
+        status = findViewById(R.id.status)
         developBtn = findViewById(R.id.develop)
 
         // Film stock dial: short names on the scale, the full name under the mark.
@@ -125,10 +122,10 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     private fun showJob(job: Lab.Job?) {
         val busy = job != null
         developBtn.isEnabled = developable && !busy
-        progress.visibility = if (job?.id == id) View.VISIBLE else View.INVISIBLE
+        developBtn.progress = if (job?.id == id) job.progress else null
         when {
             job == null -> {}
-            job.id == id -> { status.text = "${Lab.shortName(job.stock.name)} · ${job.message}"; progress.progress = (job.progress * 1000).toInt() }
+            job.id == id -> { status.text = "${Lab.shortName(job.stock.name)} · ${job.message}" }
             else -> status.text = "Developing another shot · ${(job.progress * 100).toInt()}%"
         }
     }
@@ -136,6 +133,13 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     override fun onProgress(job: Lab.Job) = showJob(job)
 
     override fun onFinished(id: String, error: String?, summary: String?) {
+        if (id == this.id && error == null) {
+            // Let the ring close before the screen switches to the developed picture.
+            developBtn.progress = 1f
+            status.text = summary
+            developBtn.postDelayed({ if (!isDestroyed) { showJob(Lab.job); reload(keepStatus = true) } }, 700)
+            return
+        }
         showJob(null)
         if (id != this.id) { entry?.let { status.text = describe(it) }; return }
         status.text = error ?: summary

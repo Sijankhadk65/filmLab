@@ -296,3 +296,97 @@ class ExposureMeterView @JvmOverloads constructor(ctx: Context, attrs: Attribute
         c.drawPath(mark, markPaint)
     }
 }
+
+/**
+ * The Develop button. Idle it is an orange pill with its [text]. While a develop runs
+ * ([progress] not null) it shrinks into a circle drawn as a progress ring, with the percent
+ * inside; at the very start (no progress yet) a short arc spins. Setting [progress] back to
+ * null grows it into the pill again. It isn't clickable while busy.
+ */
+class DevelopButton @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
+    private val dp = resources.displayMetrics.density
+    var text = "DEVELOP"
+        set(v) { field = v; invalidate() }
+
+    /** 0..1 while developing; null when idle. */
+    var progress: Float? = null
+        set(v) {
+            val wasBusy = field != null
+            field = v?.coerceIn(0f, 1f)
+            if ((v != null) != wasBusy) animateMorph(if (v != null) 1f else 0f)
+            contentDescription = if (v == null) text else "Developing ${((v) * 100).toInt()} percent"
+            invalidate()
+        }
+
+    /** 0 = pill, 1 = ring. */
+    private var morph = 0f
+    private var morphAnim: android.animation.ValueAnimator? = null
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER; color = 0xFFF3E9D8.toInt(); letterSpacing = 0.14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val rect = RectF()
+
+    init { isClickable = true; isFocusable = true; contentDescription = text }
+
+    private fun animateMorph(to: Float) {
+        morphAnim?.cancel()
+        morphAnim = android.animation.ValueAnimator.ofFloat(morph, to).apply {
+            duration = 320
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { morph = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun performClick(): Boolean = if (progress != null) false else super.performClick()
+
+    override fun drawableStateChanged() { super.drawableStateChanged(); invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val h = height.toFloat(); val w = width.toFloat()
+        val cx = w / 2; val cy = h / 2
+        val shapeW = w + (h - w) * morph                // pill width → circle
+        rect.set(cx - shapeW / 2, 0f, cx + shapeW / 2, h)
+
+        // the pill, fading out as it becomes a ring
+        val base = when { !isEnabled && progress == null -> 0x26E8DCC8; isPressed -> 0xFFC9502B.toInt(); else -> ACCENT }
+        fill.color = base
+        fill.alpha = ((fill.alpha) * (1 - morph)).toInt()
+        c.drawRoundRect(rect, h / 2, h / 2, fill)
+
+        if (morph < 0.5f) {
+            label.textSize = 13 * dp
+            label.letterSpacing = 0.14f
+            label.alpha = ((1 - morph * 2) * if (isEnabled) 255 else 110).toInt()
+            c.drawText(text.uppercase(), cx, cy - (label.descent() + label.ascent()) / 2, label)
+        }
+        if (morph > 0f) {
+            val r = h / 2 - 3 * dp
+            val sw = 3 * dp
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            ring.strokeWidth = sw
+            ring.color = CREAM; ring.alpha = (40 * morph).toInt()
+            c.drawCircle(cx, cy, r, ring)
+            ring.color = ACCENT; ring.alpha = (255 * morph).toInt()
+            val p = progress ?: 1f
+            if (progress != null && p < 0.01f) {
+                // nothing measured yet: a short spinning arc
+                val start = (System.currentTimeMillis() % 1200) / 1200f * 360f - 90f
+                c.drawArc(rect, start, 40f, false, ring)
+                postInvalidateOnAnimation()
+            } else {
+                c.drawArc(rect, -90f, 360f * p, false, ring)
+            }
+            if (morph > 0.5f && progress != null) {
+                label.textSize = 12 * dp
+                label.letterSpacing = 0f
+                label.alpha = ((morph - 0.5f) * 2 * 255).toInt()
+                c.drawText("${(p * 100).toInt()}%", cx, cy - (label.descent() + label.ascent()) / 2, label)
+            }
+        }
+    }
+}
