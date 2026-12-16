@@ -29,8 +29,9 @@ private const val ACCENT = 0xFFE06A3A.toInt()
  * steps, and a tap left or right of the mark moves one step. Major steps get a tick and a
  * label; the value under the mark is printed below.
  *
- * [dimmed] shows the scale greyed out, for a value the camera is choosing (Auto); turning
- * the dial still reports changes, and the owner decides what that means.
+ * With an Auto slot ([setScale] autoSlot), step 0 is "AUTO", set apart from the rest of the
+ * scale by a wider gap; the owner's readout decides what to print for it.
+ * [dimmed] greys the whole dial out (a setting that currently has no effect).
  */
 class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val dp = resources.displayMetrics.density
@@ -44,9 +45,14 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     var onChange: ((Int) -> Unit)? = null
     var dimmed = false
         set(v) { if (field != v) { field = v; invalidate() } }
-    /** In [dimmed] (Auto), whether the readout shows the value under the mark or only "Auto". */
-    var autoShowsValue = true
-        set(v) { if (field != v) { field = v; invalidate() } }
+    private var autoSlot = false
+    private val autoGap get() = maxOf(stepPx, 44 * dp)
+
+    /** Scroll position of step [i]. */
+    private fun posOf(i: Int): Float = if (autoSlot && i > 0) autoGap + (i - 1) * stepPx else if (autoSlot) 0f else i * stepPx
+    /** Nearest step to scroll position [px]. */
+    private fun indexAt(px: Float): Int = (if (!autoSlot) (px / stepPx).roundToInt()
+        else if (px < autoGap / 2) 0 else 1 + ((px - autoGap) / stepPx).roundToInt()).coerceIn(0, count - 1)
 
     var value = 0; private set
     private var scrollPx = 0f
@@ -76,11 +82,13 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
      * Sets the scale: [n] steps [stepDp] apart. [label] gives a step's printed label (null for
      * none), [major] whether it gets a long tick, [readout] the text for the selected step.
      */
-    fun setScale(n: Int, stepDp: Float, label: (Int) -> String?, major: (Int) -> Boolean, readout: (Int) -> String) {
+    fun setScale(n: Int, stepDp: Float, label: (Int) -> String?, major: (Int) -> Boolean, readout: (Int) -> String,
+                 autoSlot: Boolean = false) {
         scroller.forceFinished(true); dragging = false
+        this.autoSlot = autoSlot
         count = maxOf(1, n); stepPx = stepDp * dp
         this.label = label; this.major = major; this.readout = readout
-        value = value.coerceIn(0, count - 1); scrollPx = value * stepPx
+        value = value.coerceIn(0, count - 1); scrollPx = posOf(value)
         contentDescription = readout(value)
         invalidate()
     }
@@ -89,8 +97,8 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     fun setValue(i: Int) {
         if (dragging || !scroller.isFinished) return
         val v = i.coerceIn(0, count - 1)
-        if (v == value && scrollPx == v * stepPx) return
-        value = v; scrollPx = v * stepPx
+        if (v == value && scrollPx == posOf(v)) return
+        value = v; scrollPx = posOf(v)
         contentDescription = readout(v)
         invalidate()
     }
@@ -121,10 +129,8 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         c.drawArc(arcRect, -90 - maxDeg, 2 * maxDeg, false, arcPaint)
 
         // ticks and labels within the visible arc
-        val first = ((scrollPx - maxA * r) / stepPx).toInt().coerceAtLeast(0)
-        val last = ((scrollPx + maxA * r) / stepPx + 1).toInt().coerceAtMost(count - 1)
-        for (i in first..last) {
-            val a = (i * stepPx - scrollPx) / r
+        for (i in 0 until count) {
+            val a = (posOf(i) - scrollPx) / r
             if (abs(a) > maxA) continue
             val fade = ((cos(a) - cosMax) / (1 - cosMax)).coerceIn(0f, 1f)
             val alpha = (40 + 215 * fade * fade).toInt()
@@ -134,7 +140,7 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             tickPaint.color = fg; tickPaint.alpha = alpha
             tickPaint.strokeWidth = (if (isMajor) 1.6f else 1f) * dp
             c.drawLine(cx, cy - r, cx, cy - r + if (isMajor) majorLen else minorLen, tickPaint)
-            label(i)?.let { t ->
+            (if (autoSlot && i == 0) "AUTO" else label(i))?.let { t ->
                 labelPaint.color = if (i == value && !dimmed) ACCENT else fg
                 labelPaint.alpha = alpha
                 c.drawText(t, cx, cy - labelR, labelPaint)
@@ -152,17 +158,17 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
         // value under the mark
         readoutPaint.color = if (dimmed) MUTED else CREAM
-        val text = if (!dimmed) readout(value) else if (autoShowsValue) "Auto  " + readout(value) else "Auto"
+        val text = readout(value)
         c.drawText(text, cx, height - 8 * dp, readoutPaint)
     }
 
     // ------------------------------------------------------------------ touch
 
-    private fun maxScroll() = (count - 1) * stepPx
+    private fun maxScroll() = posOf(count - 1)
 
     private fun moveTo(px: Float) {
         scrollPx = px.coerceIn(0f, maxScroll())
-        val i = (scrollPx / stepPx).roundToInt().coerceIn(0, count - 1)
+        val i = indexAt(scrollPx)
         if (i != value) {
             value = i
             contentDescription = readout(i)
@@ -173,7 +179,7 @@ class DialView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     }
 
     private fun snapTo(i: Int) {
-        val target = i.coerceIn(0, count - 1) * stepPx
+        val target = posOf(i.coerceIn(0, count - 1))
         scroller.forceFinished(true)
         scroller.startScroll(scrollPx.roundToInt(), 0, (target - scrollPx).roundToInt(), 0, 160)
         postInvalidateOnAnimation()

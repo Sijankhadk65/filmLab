@@ -45,10 +45,10 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 ## Camera controls
 
 The row under the viewfinder sets how the next shot is taken. Tap a control to open its
-panel: an Auto switch and a dial. Drag or flick the dial under the index mark; it clicks
-at each step, and a tap left or right of the mark moves one step. In Auto the dial is
-greyed and follows what the camera is choosing (ISO, shutter, focus distance). Flash
-toggles. Settings are remembered. The line above the controls is the viewfinder meter:
+dial. Drag or flick the dial under the index mark; it clicks at each step, and a tap left
+or right of the mark moves one step. Focus, WB, ISO and shutter dials start with an AUTO
+position; there the readout shows what the camera is choosing (for example
+"Auto · ISO 397"). Flash toggles. Settings are remembered. The line above the controls is the viewfinder meter:
 the ISO and shutter the next shot will use, and a −3…+3 scale with a marker at its
 exposure relative to auto.
 
