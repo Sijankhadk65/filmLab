@@ -17,6 +17,8 @@ import kotlin.math.min
 /**
  * The darkroom. Off-screen OpenGL ES 3.1 compute pipeline:
  *   normalize -> demosaic -> halation -> expose -> grain -> optics blur -> print
+ * Spectral stocks (measured data, see [Spectral]) swap two stages:
+ *   expose -> expose_spectral + DIR-coupler blur + couple;  print -> print_spectral
  * Must be created and used on a single thread.
  */
 class GpuFilmLab(private val ctx: Context) {
@@ -46,7 +48,8 @@ class GpuFilmLab(private val ctx: Context) {
         )
         surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent failed" }
-        for (name in listOf("normalize", "demosaic", "halation", "blur", "expose", "grain", "print")) progs[name] = compile(name)
+        for (name in listOf("normalize", "demosaic", "halation", "blur", "expose", "grain", "print",
+                "expose_spectral", "couple", "print_spectral")) progs[name] = compile(name)
     }
 
     fun release() {
@@ -181,21 +184,46 @@ class GpuFilmLab(private val ctx: Context) {
 
         // --- 4. expose onto the emulsion
         progress("Exposing the emulsion…", 0.02f)
+        val sp = stock.spectral
         val gp = stock.grainParams(umPerPx, grainScale)
         val gx = (w + 15) / 16; val gy = (h + 15) / 16
         val ssbo = IntArray(1); GLES30.glGenBuffers(1, ssbo, 0)
         GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, ssbo[0])
         GLES30.glBufferData(GLES31.GL_SHADER_STORAGE_BUFFER, gx * gy * 4, null, GLES30.GL_DYNAMIC_READ)
         GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 3, ssbo[0])
-        use("expose")
-        img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texQ1)
-        img(2, texB, WRITE_ONLY, GLES30.GL_RGBA16F)
-        u2i("uSize", w, h); u1f("uExpScale", expScale); mat3("uSens", stock.sens)
-        u3f("uDmax", stock.negDmax); u3f("uSlope", stock.negSlope)
-        u1f("uFog", stock.fog); u1f("uLogMid", FilmStock.LOG_MID.toFloat())
-        u3f("uHaloTint", stock.halTint); u1f("uHaloStrength", stock.halStrength)
-        u3f("uLamScale", gp.lamScale); u1i("uLayers", stock.layers)
-        dispatch(w, h); checkGl("expose")
+        // density goes into `density`; grain writes transmittance into `trans`
+        var density = texB; var trans = texA
+        var texCurves = 0
+        if (sp == null) {
+            use("expose")
+            img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texQ1)
+            img(2, texB, WRITE_ONLY, GLES30.GL_RGBA16F)
+            u2i("uSize", w, h); u1f("uExpScale", expScale); mat3("uSens", stock.sens)
+            u3f("uDmax", stock.negDmax); u3f("uSlope", stock.negSlope)
+            u1f("uFog", stock.fog); u1f("uLogMid", FilmStock.LOG_MID.toFloat())
+            u3f("uHaloTint", stock.halTint); u1f("uHaloStrength", stock.halStrength)
+            u3f("uLamScale", gp.lamScale); u1i("uLayers", stock.layers)
+            dispatch(w, h); checkGl("expose")
+        } else {
+            texCurves = keep(tex(GLES30.GL_RGBA32F, sp.curveWidth, 3))
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, sp.curveWidth, 3, GLES30.GL_RGBA, GLES30.GL_FLOAT, sp.curveTexture())
+            val texC = keep(tex(GLES30.GL_RGBA16F, w, h))
+            use("expose_spectral")
+            img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texQ1)
+            img(2, texB, WRITE_ONLY, GLES30.GL_RGBA16F); img(3, texC, WRITE_ONLY, GLES30.GL_RGBA16F)
+            bindTex(4, texCurves)
+            u2i("uSize", w, h); u1f("uExpScale", expScale); mat3("uSens", stock.sens); mat3("uDir", sp.dir)
+            u3f("uGrid", sp.negGrid); u3f("uHaloTint", stock.halTint); u1f("uHaloStrength", stock.halStrength)
+            dispatch(w, h); checkGl("expose")
+            // DIR inhibitors diffuse a few tens of um before they act (texA is free now)
+            blur(texC, texA, w, h, (sp.dirDiffusionUm / umPerPx).toFloat())
+            use("couple")
+            img(0, texB, READ_ONLY, GLES30.GL_RGBA16F); img(1, texC, READ_ONLY, GLES30.GL_RGBA16F)
+            img(2, texA, WRITE_ONLY, GLES30.GL_RGBA16F); bindTex(4, texCurves)
+            u2i("uSize", w, h); u3f("uGrid", sp.negGrid); u3f("uLamScale", gp.lamScale)
+            dispatch(w, h); checkGl("couple")
+            density = texA; trans = texB
+        }
         var grains = 0.0
         val mapped = GLES30.glMapBufferRange(GLES31.GL_SHADER_STORAGE_BUFFER, 0, gx * gy * 4, GLES30.GL_MAP_READ_BIT) as ByteBuffer
         val sums = mapped.order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -205,7 +233,7 @@ class GpuFilmLab(private val ctx: Context) {
 
         // --- 5. grain: tiled so no single dispatch trips the GPU watchdog
         use("grain")
-        bindTex(0, texB); img(1, texA, WRITE_ONLY, GLES30.GL_RGBA16F)
+        bindTex(0, density); img(1, trans, WRITE_ONLY, GLES30.GL_RGBA16F)
         u2i("uSize", w, h); u1i("uLayers", stock.layers)
         u3f("uMlog", gp.mlog); u3f("uSlog", gp.slog); u3f("uRmax", gp.rmax); u3f("uLamScale", gp.lamScale)
         GLES30.glUniform3ui(loc("uSeed"), seed, seed + 7919, seed + 15838)
@@ -226,16 +254,30 @@ class GpuFilmLab(private val ctx: Context) {
 
         // --- 6. enlarger / scanner optics
         progress("Printing…", 0.96f)
-        blur(texA, texB, w, h, (stock.opticsUm / umPerPx).toFloat())
+        blur(trans, density, w, h, (stock.opticsUm / umPerPx).toFloat())
 
         // --- 7. print + scan
-        val pf = stock.printFit()
-        use("print")
-        img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); img(1, texOut, WRITE_ONLY, GLES30.GL_RGBA8)
-        u2i("uSize", w, h); u1i("uLayers", stock.layers)
-        u1f("uPDmax", stock.printDmax); u1f("uPSlope", pf.slope); u1f("uSaturation", stock.saturation)
-        u3f("uC", pf.c); u3f("uBlackLvl", pf.black); u3f("uWhiteLvl", pf.white)
-        dispatch(w, h); checkGl("print")
+        if (sp == null) {
+            val pf = stock.printFit()
+            use("print")
+            img(0, trans, READ_ONLY, GLES30.GL_RGBA16F); img(1, texOut, WRITE_ONLY, GLES30.GL_RGBA8)
+            u2i("uSize", w, h); u1i("uLayers", stock.layers)
+            u1f("uPDmax", stock.printDmax); u1f("uPSlope", pf.slope); u1f("uSaturation", stock.saturation)
+            u3f("uC", pf.c); u3f("uBlackLvl", pf.black); u3f("uWhiteLvl", pf.white)
+            dispatch(w, h); checkGl("print")
+        } else {
+            val spectra = sp.spectraBuffer()
+            val buf = IntArray(1); GLES30.glGenBuffers(1, buf, 0)
+            GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, buf[0])
+            GLES30.glBufferData(GLES31.GL_SHADER_STORAGE_BUFFER, spectra.capacity(), spectra, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 4, buf[0])
+            use("print_spectral")
+            img(0, trans, READ_ONLY, GLES30.GL_RGBA16F); img(1, texOut, WRITE_ONLY, GLES30.GL_RGBA8)
+            bindTex(4, texCurves)
+            u2i("uSize", w, h); u1i("uSamples", sp.samples); u3f("uGrid", sp.paperGrid)
+            dispatch(w, h); checkGl("print")
+            GLES30.glDeleteBuffers(1, buf, 0)
+        }
 
         // --- read back
         val fbo = IntArray(1); GLES30.glGenFramebuffers(1, fbo, 0)

@@ -10,28 +10,38 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** One film stock, loaded from assets/stocks.json (same file the desktop tool uses). */
-class FilmStock(o: JSONObject) {
+/**
+ * One film stock, loaded from assets/stocks.json (same file the desktop tool uses).
+ * A stock with a "spectral" asset uses measured data ([Spectral]) for exposure, curves and
+ * print; the parametric fields below (sens, neg_*, fog, print_*, tint, saturation) are then
+ * not read and may be left out of its JSON entry.
+ */
+class FilmStock(o: JSONObject, val spectral: Spectral? = null) {
     val id: String = o.getString("id")
     val name: String = o.getString("name")
     val bw: Boolean = o.getString("type") == "bw"
     val layers: Int = if (bw) 1 else 3
+
+    init { require(spectral == null || !bw) { "$id: spectral stocks are colour only" } }
+
+    private fun <T> parametric(placeholder: T, read: () -> T): T = if (spectral == null) read() else placeholder
+
     /** Row-major 3x3: layer exposure = sens * linear sRGB. */
-    val sens: FloatArray = FloatArray(9).also { m ->
+    val sens: FloatArray = spectral?.exposure ?: FloatArray(9).also { m ->
         val a = o.getJSONArray("sens")
         for (r in 0 until 3) for (c in 0 until 3) m[r * 3 + c] = a.getJSONArray(r).getDouble(c).toFloat()
     }
-    val negDmax = vec3(o.getJSONArray("neg_dmax"))
-    val negGamma = vec3(o.getJSONArray("neg_gamma"))
-    val fog = o.getDouble("fog").toFloat()
+    val negDmax = parametric(FloatArray(3)) { vec3(o.getJSONArray("neg_dmax")) }
+    val negGamma = parametric(FloatArray(3)) { vec3(o.getJSONArray("neg_gamma")) }
+    val fog = parametric(0f) { o.getDouble("fog").toFloat() }
     val rmsGranularity = o.getDouble("rms_granularity").toFloat()
     val layerGrain = vec3(o.getJSONArray("layer_grain"))
     val grainSpread = o.getDouble("grain_spread").toFloat()
     val opticsUm = o.getDouble("optics_um").toFloat()
-    val printDmax = o.getDouble("print_dmax").toFloat()
-    val printGamma = o.getDouble("print_gamma").toFloat()
-    val tint = vec3(o.getJSONArray("tint"))
-    val saturation = o.getDouble("saturation").toFloat()
+    val printDmax = parametric(0f) { o.getDouble("print_dmax").toFloat() }
+    val printGamma = parametric(0f) { o.getDouble("print_gamma").toFloat() }
+    val tint = parametric(FloatArray(3)) { vec3(o.getJSONArray("tint")) }
+    val saturation = parametric(1f) { o.getDouble("saturation").toFloat() }
     private val hal = o.getJSONObject("halation")
     val halStrength = hal.getDouble("strength").toFloat()
     val halRadiusUm = hal.getDouble("radius_um").toFloat()
@@ -102,7 +112,10 @@ class FilmStock(o: JSONObject) {
         fun loadAll(ctx: Context): List<FilmStock> {
             val text = ctx.assets.open("stocks.json").bufferedReader().use { it.readText() }
             val arr = JSONObject(text).getJSONArray("stocks")
-            return List(arr.length()) { FilmStock(arr.getJSONObject(it)) }
+            return List(arr.length()) {
+                val o = arr.getJSONObject(it)
+                FilmStock(o, o.optString("spectral").takeIf { p -> p.isNotEmpty() }?.let { p -> Spectral.load(ctx, p) })
+            }
         }
     }
 }

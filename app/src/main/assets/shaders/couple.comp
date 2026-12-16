@@ -1,0 +1,43 @@
+#version 310 es
+// Pass 4b (spectral stocks): development with DIR couplers.
+// The diffused inhibitor lowers each layer's effective log exposure; the pre-coupler
+// curves are built so a grey ramp still lands on the measured curves, while colours and
+// edges get the film's inter-image (saturation) and adjacency (sharpness) effects.
+// Also sums expected grain counts per work-group for the "grains developed" stat.
+precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(rgba16f, binding = 0) readonly uniform image2D uLogE;
+layout(rgba16f, binding = 1) readonly uniform image2D uInhibit;
+layout(rgba16f, binding = 2) writeonly uniform image2D uDensity;
+layout(binding = 4) uniform sampler2D uCurves;            // RGBA32F rows: 0 measured, 1 pre-coupler, 2 paper
+layout(std430, binding = 3) buffer Stats { float groupSum[]; };
+uniform ivec2 uSize;
+uniform vec3 uGrid;          // log-exposure grid: first, step, count
+uniform vec3 uLamScale;      // grains per px^2 per unit density, per layer
+shared float partial[256];
+
+float curve1(int row, int ch, float x) {
+    float f = clamp((x - uGrid.x) / uGrid.y, 0.0, uGrid.z - 1.0);
+    int i = min(int(f), int(uGrid.z) - 2);
+    return mix(texelFetch(uCurves, ivec2(i, row), 0)[ch], texelFetch(uCurves, ivec2(i + 1, row), 0)[ch], f - float(i));
+}
+vec3 curve(int row, vec3 x) { return vec3(curve1(row, 0, x.x), curve1(row, 1, x.y), curve1(row, 2, x.z)); }
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint li = gl_LocalInvocationIndex;
+    float count = 0.0;
+    if (p.x < uSize.x && p.y < uSize.y) {
+        vec3 logE = imageLoad(uLogE, p).rgb - imageLoad(uInhibit, p).rgb;
+        vec3 D = max(curve(1, logE), vec3(0.0));
+        imageStore(uDensity, p, vec4(D, 1.0));
+        count = dot(D, uLamScale);
+    }
+    partial[li] = count;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1) {
+        if (li < s) partial[li] += partial[li + s];
+        barrier();
+    }
+    if (li == 0u) groupSum[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = partial[0];
+}

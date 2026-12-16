@@ -1,0 +1,39 @@
+#version 310 es
+// Pass 4a (spectral stocks): exposure with measured layer sensitivities.
+// Scene light (+ halation) -> layer exposure (matrix baked from the film's spectral
+// sensitivities, see desktop/make_spectral.py) -> log exposure -> first-pass density from
+// the measured characteristic curves -> DIR-coupler inhibitor released by that density.
+// The inhibitor is diffused by blur.comp, then couple.comp develops the final density.
+precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(rgba16f, binding = 0) readonly uniform image2D uLinear;
+layout(binding = 1) uniform sampler2D uHalo;              // blurred quarter-res highlights
+layout(rgba16f, binding = 2) writeonly uniform image2D uLogE;
+layout(rgba16f, binding = 3) writeonly uniform image2D uInhibit;
+layout(binding = 4) uniform sampler2D uCurves;            // RGBA32F rows: 0 measured, 1 pre-coupler, 2 paper
+uniform ivec2 uSize;
+uniform float uExpScale;
+uniform mat3 uSens;          // layer exposure = uSens * rgb, mid-grey green = 1
+uniform mat3 uDir;           // inhibitor (log E) received = density * uDir  (donor row, receiver column)
+uniform vec3 uGrid;          // log-exposure grid: first, step, count
+uniform vec3 uHaloTint;
+uniform float uHaloStrength;
+
+float curve1(int row, int ch, float x) {
+    float f = clamp((x - uGrid.x) / uGrid.y, 0.0, uGrid.z - 1.0);
+    int i = min(int(f), int(uGrid.z) - 2);
+    return mix(texelFetch(uCurves, ivec2(i, row), 0)[ch], texelFetch(uCurves, ivec2(i + 1, row), 0)[ch], f - float(i));
+}
+vec3 curve(int row, vec3 x) { return vec3(curve1(row, 0, x.x), curve1(row, 1, x.y), curve1(row, 2, x.z)); }
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec3 rgb = imageLoad(uLinear, p).rgb * uExpScale;
+    vec2 uv = (vec2(p) + 0.5) / vec2(uSize);
+    rgb += uHaloStrength * texture(uHalo, uv).r * uHaloTint;
+    vec3 logE = log2(max(uSens * max(rgb, vec3(0.0)), vec3(1e-10))) * 0.30103;
+    vec3 D = curve(0, logE);
+    imageStore(uLogE, p, vec4(logE, 1.0));
+    imageStore(uInhibit, p, vec4(D * uDir, 1.0));
+}

@@ -1,0 +1,48 @@
+#version 310 es
+// Pass 6 (spectral stocks): print the negative onto measured paper and view it.
+// Per wavelength: enlarger light through the negative's dye spectra (+ orange-mask base)
+// exposes the paper's three layers; their measured curves give paper dye amounts; the
+// paper's dye spectra under D50, weighted by the CIE observer, give linear sRGB.
+// All spectral products are baked by desktop/make_spectral.py.
+precision highp float; precision highp int; precision highp image2D; precision highp sampler2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(rgba16f, binding = 0) readonly uniform image2D uTrans;
+layout(rgba8, binding = 1) writeonly uniform image2D uOut;
+layout(binding = 4) uniform sampler2D uCurves;            // RGBA32F rows: 0 measured, 1 pre-coupler, 2 paper
+struct Sample {
+    vec4 neg;     // negative dye density per unit C, M, Y; w = base (mask) density
+    vec4 expose;  // enlarger light x paper layer sensitivity (R, G, B), timed
+    vec4 paper;   // paper dye density per unit C, M, Y; w = paper base density
+    vec4 view;    // D50 x CMFs -> linear sRGB weights
+};
+layout(std430, binding = 4) readonly buffer Spectra { Sample s[]; };
+uniform ivec2 uSize;
+uniform int uSamples;
+uniform vec3 uGrid;          // paper log-exposure grid: first, step, count
+const float LOG2_10 = 3.321928;
+
+float curve1(int row, int ch, float x) {
+    float f = clamp((x - uGrid.x) / uGrid.y, 0.0, uGrid.z - 1.0);
+    int i = min(int(f), int(uGrid.z) - 2);
+    return mix(texelFetch(uCurves, ivec2(i, row), 0)[ch], texelFetch(uCurves, ivec2(i + 1, row), 0)[ch], f - float(i));
+}
+vec3 curve(int row, vec3 x) { return vec3(curve1(row, 0, x.x), curve1(row, 1, x.y), curve1(row, 2, x.z)); }
+
+vec3 srgb(vec3 v) {
+    return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), v));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec3 T = imageLoad(uTrans, p).rgb;
+    vec3 D = -log2(max(T, vec3(1e-6))) * 0.30103;
+    vec3 raw = vec3(0.0);
+    for (int i = 0; i < uSamples; i++)
+        raw += s[i].expose.rgb * exp2(-LOG2_10 * (dot(D, s[i].neg.rgb) + s[i].neg.w));
+    vec3 Dp = curve(2, log2(max(raw, vec3(1e-10))) * 0.30103);
+    vec3 v = vec3(0.0);
+    for (int i = 0; i < uSamples; i++)
+        v += s[i].view.rgb * exp2(-LOG2_10 * (dot(Dp, s[i].paper.rgb) + s[i].paper.w));
+    imageStore(uOut, p, vec4(srgb(clamp(v, 0.0, 1.0)), 1.0));
+}

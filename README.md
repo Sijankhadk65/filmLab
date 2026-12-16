@@ -44,15 +44,64 @@ trips. Expect roughly **20–60 s per frame**, which is the real work of billion
 
 | id | look | RMS granularity |
 |---|---|---|
+| portra160 | softer, finer Portra | 9 (est.) |
 | portra400 | soft, warm colour negative | 11 |
+| portra400_spectral | Portra 400 from measured Kodak data (see below) | 11 |
+| portra800 | grainier, warmer Portra | 15 (est.) |
+| gold200 | warm, saturated consumer negative | 12 (est.) |
+| ultramax400 | like Gold, a bit less warm, more grain | 14 (est.) |
 | ektar100 | saturated, finest grain | 6 |
 | cine800t | tungsten, strong red halation | 14 |
+| e100 | clean, slightly cool slide | 8 |
 | slide50 | contrasty, vivid slide | 8 |
+| tmax100 | very fine, even B&W | 8 |
+| tmax400 | fine B&W, smoother than Tri-X | 10 |
 | trix400 | classic B&W | 17 |
 | delta3200 | heavy B&W grain | 30 |
 
-All sizes are in micrometres on a 36 mm frame, so you can add your own stock by editing
-the JSON. The phone app and the desktop tool read the same file.
+"est." means Kodak publishes only a Print Grain Index for that film, so the RMS value is
+an estimate. All sizes are in micrometres on a 36 mm frame, so you can add your own stock
+by editing the JSON. The phone app and the desktop tool read the same file.
+
+### Spectral stocks
+
+Most stocks are *parametric*: a hand-tuned 3x3 sensitivity matrix, one S-curve per layer
+and a generic paper. A stock with a `"spectral"` asset uses measured data instead:
+
+1. **Exposure:** the film's three spectral sensitivity curves, integrated against an
+   sRGB-to-spectrum basis (Mallett and Yuksel 2019) lit by D55, give the layer exposures.
+2. **Negative:** Kodak's per-layer characteristic curves, with DIR couplers. The density
+   each layer forms releases inhibitors that lower the exposure of itself and the other
+   layers after diffusing about 20 um. That gives film's colour inter-image effects and edge
+   sharpening, while a grey still lands on the measured curves.
+3. **Grain:** the same Boolean model as every other stock.
+4. **Print:** per wavelength (380 to 780 nm, 5 nm), an enlarger lamp (3400 K, KG3 heat
+   filter, dichroic M/Y filters solved so mid-grey prints neutral) shines through the
+   negative's dye spectra and orange mask onto the paper's measured sensitivities. The
+   paper's curves give its dye amounts, and its dye spectra viewed under D50 through the
+   CIE 1931 observer give the final sRGB.
+
+`desktop/make_spectral.py` bakes this from [spektrafilm](https://github.com/andreavolpato/spektrafilm)
+profiles (Kodak Portra 400 on Portra Endura paper) into
+`app/src/main/assets/spectral/*.json`, so the phone only does per-pixel sums. That data is
+by Andrea Volpato under **CC BY-SA 4.0** (see `assets/spectral/LICENSE-spektrafilm.txt`;
+each asset's `license` field lists the changes). It stays CC BY-SA if you redistribute it.
+
+Checked against spektrafilm's own regression data (grey ramp, spatial and random effects
+off): the negative density matches exactly. The print is within 0.04 in sRGB (about 0.01 on
+average): mid-grey is exactly neutral, highlights are slightly brighter and warmer, and
+deep shadows are slightly magenta. Not modelled: spektrafilm's newer spectral upsampling
+(Hanatos 2025), the long tail of DIR diffusion, print glare and gamut compression.
+
+To bake another stock, get spektrafilm and run:
+
+```bash
+pip install numpy colour-science
+python desktop/make_spectral.py SPEKTRAFILM/src/spektrafilm/data kodak_portra_400 kodak_portra_endura \
+    -o app/src/main/assets/spectral/kodak_portra_400.json
+```
+
+Then add a stock entry with `"spectral": "spectral/<file>.json"`.
 
 ## Build and install
 
@@ -82,7 +131,7 @@ On the phone:
 It's the same model, run on CPU in C with OpenMP, for your DNGs or any photo:
 
 ```bash
-pip install numpy opencv-python rawpy
+pip install numpy opencv-python rawpy     # make_spectral.py also needs colour-science
 python desktop/filmsim.py PXL_20261216.dng --stock portra400 --ev 0.3
 python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
 ```
@@ -98,6 +147,7 @@ app/src/main/java/com/sijan/filmlab/
   RawFrame.kt           Bayer data + calibration metadata, meter
   GpuFilmLab.kt         EGL context + 7-pass compute pipeline
   FilmStock.kt          stock model, grain-size solver, print colour timing
+  Spectral.kt           measured film/paper data for spectral stocks
   Negatives.kt          kept negatives (exact RawFrame on disk) for developing later
   Saver.kt              DNG + JPEG to MediaStore
   Lab.kt                app-wide darkroom: GPU thread, develop job, negative store
@@ -105,5 +155,6 @@ app/src/main/java/com/sijan/filmlab/
   DarkroomActivity.kt   gallery of negatives
   DevelopActivity.kt    develop one negative (stock, EV, grain)
 app/src/main/assets/shaders/*.comp
-desktop/filmsim.py, grain.c
+app/src/main/assets/spectral/   baked spectral stocks (CC BY-SA 4.0) + license
+desktop/filmsim.py, grain.c, make_spectral.py
 ```

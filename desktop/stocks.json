@@ -1,5 +1,5 @@
 {
-  "_doc": "Physical film-stock models. All sizes are in micrometres on a 36 mm wide frame, so the look is resolution independent. sens = 3x3 spectral sensitivity of the emulsion layers (rows: red-, green-, blue-sensitive layer; cols: linear sRGB R,G,B). neg_* = negative characteristic (H&D) curve per layer: max developed density and mid-tone gamma. rms_granularity = published diffuse RMS granularity (x1000, 48 um aperture, D=1); the mean grain radius is solved from it with the Boolean-model variance formula, so each stock's grain matches the real film's measured granularity. layer_grain = per-layer radius multiplier. grain_spread = log-normal size spread. optics_um = enlarger/scanner lens blur (sigma). print_* = paper/print stock curve. tint = colour balance of the print in stops (R,G,B). halation = light bouncing back from the film base into the red layer.",
+  "_doc": "Physical film-stock models. All sizes are in micrometres on a 36 mm wide frame, so the look is resolution independent. sens = 3x3 spectral sensitivity of the emulsion layers (rows: red-, green-, blue-sensitive layer; cols: linear sRGB R,G,B). neg_* = negative characteristic (H&D) curve per layer: max developed density and mid-tone gamma. rms_granularity = published diffuse RMS granularity (x1000, 48 um aperture, D=1); the mean grain radius is solved from it with the Boolean-model variance formula, so each stock's grain matches the real film's measured granularity. layer_grain = per-layer radius multiplier. grain_spread = log-normal size spread. optics_um = enlarger/scanner lens blur (sigma). print_* = paper/print stock curve. tint = colour balance of the print in stops (R,G,B). halation = light bouncing back from the film base into the red layer. spectral = path (under assets/) of measured film + print-paper data baked by desktop/make_spectral.py; such a stock leaves out sens, neg_*, fog, print_*, tint and saturation, which the measured data replaces.",
   "frame_width_um": 36000,
   "stocks": [
     {
@@ -16,6 +16,12 @@
       "neg_dmax": [1.45, 1.45, 1.45], "neg_gamma": [0.58, 0.60, 0.62], "fog": 0.06,
       "rms_granularity": 11, "layer_grain": [1.0, 0.95, 1.25], "grain_spread": 0.45, "optics_um": 4.5,
       "print_dmax": 2.2, "print_gamma": 1.9, "tint": [0.04, 0.0, -0.06], "saturation": 0.92,
+      "halation": {"strength": 0.06, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 0.35, 0.15]}
+    },
+    {
+      "id": "portra400_spectral", "name": "Colour Neg 400 (Portra, spectral)", "type": "color",
+      "spectral": "spectral/kodak_portra_400.json",
+      "rms_granularity": 11, "layer_grain": [1.0, 0.95, 1.25], "grain_spread": 0.45, "optics_um": 4.5,
       "halation": {"strength": 0.06, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 0.35, 0.15]}
     },
     {

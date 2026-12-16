@@ -58,7 +58,8 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 | `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
 | `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
-| `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). |
+| `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). A stock with `"spectral"` gets a `Spectral` and skips the parametric fields. |
+| `Spectral.kt` | Loads a baked spectral asset (`assets/spectral/*.json`, made by `desktop/make_spectral.py` from spektrafilm profiles): exposure matrix, curve texture (rows: negative, negative before DIR couplers, paper), DIR matrix, and an SSBO of 81 wavelength samples. |
 | `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
 | `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`, named `<id>.dng` / `<id>_<stock>.jpg`. |
 
@@ -75,6 +76,12 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 6. `blur.comp`: enlarger/scanner optics
 7. `print.comp`: paper curve, colour timing, scan levels, sRGB → RGBA8 → `glReadPixels`
 
+Spectral stocks (`stock.spectral != null`) replace step 4 with `expose_spectral.comp`
+(log exposure + DIR inhibitor) → `blur.comp` (inhibitor, `dir_diffusion_um`) → `couple.comp`
+(final density + grain-count SSBO), and step 7 with `print_spectral.comp` (spectral sums over
+the SSBO at binding 4). Textures swap roles there: density ends up in `texA` and grain writes
+`texB`. The parametric path is unchanged.
+
 `checkGl(stage)` runs after each stage and throws `GL error 0x… in <stage>`, which shows up in
 the status text.
 
@@ -83,7 +90,13 @@ Units: `umPerPx = 36000 µm / width`, so all stock sizes in `stocks.json` are µ
 ## Desktop tool (`desktop/`)
 
 `filmsim.py` is the same model on CPU. It compiles `grain.c` into `libgrain.so`
-(gcc + OpenMP) on first run and reads DNGs via rawpy.
+(gcc + OpenMP) on first run and reads DNGs via rawpy. For spectral stocks it imports
+`make_spectral.Model` and reads the asset from `app/src/main/assets/spectral/` (one copy).
+
+`make_spectral.py` bakes spectral assets from spektrafilm's `src/spektrafilm/data`
+(needs numpy + colour-science). That data is **CC BY-SA 4.0** (Andrea Volpato): keep
+`assets/spectral/LICENSE-spektrafilm.txt` and the asset's `license` field, and record any
+change to the baking there. The owner chose this source on 2026-12-16.
 
 ## History
 

@@ -8,6 +8,9 @@ Pipeline (identical to the phone):
   RAW -> linear scene RGB -> meter -> halation -> emulsion layer exposure
   -> H&D curve (density) -> Poisson grain field (Boolean model, 8x8 subpixel)
   -> enlarger optics blur -> print paper curve -> scan levels -> sRGB
+Spectral stocks ("spectral" in stocks.json) use measured data instead
+(make_spectral.py): measured curves + DIR couplers -> grain -> optics blur
+-> spectral print on measured paper -> D50 view -> sRGB.
 """
 import argparse, ctypes, json, math, os, subprocess, sys, time
 import numpy as np
@@ -17,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STOCKS = os.path.join(HERE, "stocks.json")
 if not os.path.exists(STOCKS):
     STOCKS = os.path.join(HERE, "..", "app", "src", "main", "assets", "stocks.json")
+ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets")
 LN10 = math.log(10.0)
 LOG_MID = math.log10(0.18)
 
@@ -42,6 +46,13 @@ def grain_mu_um(rms, spread):
     A = math.pi * 24.0 ** 2
     k = 0.4342945 * math.sqrt(LN10 * math.pi * math.exp(5 * s2) / A)
     return (rms / 1000.0) / k
+
+
+def load_spectral(stock):
+    from make_spectral import Model
+    with open(os.path.join(ASSETS, stock["spectral"])) as f:
+        a = json.load(f)
+    return Model(a), a["dir_diffusion_um"]
 
 
 def logistic(x):
@@ -123,11 +134,19 @@ def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None
         E = E + hal["strength"] * hl[..., None] * np.array(hal["tint"], np.float32)
 
     # emulsion layers -> characteristic curve -> density
-    sens = np.array(stock["sens"], np.float32)
-    LE = np.log10(np.maximum(E @ sens.T, 1e-6))
-    dmax = np.array(stock["neg_dmax"], np.float32)
-    slope = 4.0 * np.array(stock["neg_gamma"], np.float32) / dmax
-    D = (stock["fog"] + dmax * logistic(slope * (LE - LOG_MID))).astype(np.float32)
+    spec = load_spectral(stock) if "spectral" in stock else None
+    if spec:
+        m, dir_um = spec
+        LE = np.log10(np.maximum(np.maximum(E, 0) @ m.A.T, 1e-10))
+        inhibit = (m.lut(LE, m.le, m.curve) @ m.mdir).astype(np.float32)
+        inhibit = cv2.GaussianBlur(inhibit, (0, 0), dir_um / um_per_px)   # DIR couplers diffuse
+        D = np.maximum(m.lut(LE - inhibit, m.le, m.curve0), 0).astype(np.float32)
+    else:
+        sens = np.array(stock["sens"], np.float32)
+        LE = np.log10(np.maximum(E @ sens.T, 1e-6))
+        dmax = np.array(stock["neg_dmax"], np.float32)
+        slope = 4.0 * np.array(stock["neg_gamma"], np.float32) / dmax
+        D = (stock["fog"] + dmax * logistic(slope * (LE - LOG_MID))).astype(np.float32)
 
     # grain
     layers = 1 if stock["type"] == "bw" else 3
@@ -148,6 +167,16 @@ def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None
     T = cv2.GaussianBlur(T, (0, 0), stock["optics_um"] / um_per_px)
 
     # print
+    if spec:
+        Dn = -np.log10(np.maximum(T, 1e-6))
+        out = np.empty_like(Dn)
+        for y in range(0, h, 64):   # spectral sums: (rows x w x 81) per chunk
+            out[y:y + 64] = m.print_linear(Dn[y:y + 64].astype(np.float64))
+        out = np.clip(out, 0, 1)
+        srgb = np.where(out <= 0.0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - 0.055)
+        if verbose:
+            print(f"  {stock['id']}: {w}x{h}, {grains/1e9:.2f} billion grains, {time.time()-t0:.1f}s")
+        return (srgb * 255 + 0.5).astype(np.uint8), grains
     ps, fit = print_fit(stock)
     Dn = -np.log10(np.maximum(T, 1.0 / 512))
     out = np.empty_like(Dn)
