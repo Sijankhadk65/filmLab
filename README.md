@@ -63,13 +63,15 @@ the JSON. The phone app and the desktop tool read the same file.
 4. Plug the phone in and press **Run ▶**.
 
 On the phone:
-- **Shoot.** You get a DNG and a stored negative, in about a second. You can keep shooting
-  while something else develops.
-- **Develop** develops the selected negative with the current stock, EV and grain. A new
-  shot is selected automatically.
-- **Darkroom** lists every kept negative with a thumbnail and the stocks it has been
-  developed with. Tap one to select it, then Develop. Long-press to delete it (its DNG
-  and JPEGs stay). Each negative takes about 25 MB of app storage.
+- **Camera screen: shoot.** You get a DNG and a stored negative in about a second. The
+  thumbnail next to the shutter opens the last shot. **Darkroom** opens the gallery.
+- **Darkroom** is a grid of every kept negative, showing its latest develop (or the
+  viewfinder thumbnail if it's undeveloped). Tap one to open it. Long-press to delete it
+  (its DNG and JPEGs stay). Each negative takes about 25 MB of app storage.
+- **Develop screen:** pick a stock, EV and grain and press **Develop**. It remembers your
+  last settings. Tap the developed photo to open the full-size JPEG.
+- One develop runs at a time and keeps going if you leave its screen. The Darkroom shows
+  its progress. The camera is closed whenever you're not on the camera screen.
 - **Grain size** scales the crystal radius (1.0× is the calibrated stock).
 
 ## Desktop tool (`desktop/`)
@@ -95,7 +97,10 @@ app/src/main/java/com/sijan/filmlab/
   FilmStock.kt          stock model, grain-size solver, print colour timing
   Negatives.kt          kept negatives (exact RawFrame on disk) for developing later
   Saver.kt              DNG + JPEG to MediaStore
-  MainActivity.kt       UI
+  Lab.kt                app-wide darkroom: GPU thread, develop job, negative store
+  MainActivity.kt       camera screen (capture only)
+  DarkroomActivity.kt   gallery of negatives
+  DevelopActivity.kt    develop one negative (stock, EV, grain)
 app/src/main/assets/shaders/*.comp
 desktop/filmsim.py, grain.c
 ```

@@ -44,12 +44,15 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 
 | File | Role |
 |---|---|
-| `MainActivity.kt` | UI: stock spinner, EV/grain sliders, shutter, Darkroom list dialog, Develop. The shutter **only captures** (DNG plus negative). Developing is a separate action on the selected negative. GPU work runs on the `darkroom` single-thread executor. Negative-store writes run in order on the `io` executor, so `markDeveloped` can't run before `save`. Shooting and developing run independently. |
+| `MainActivity.kt` | Camera screen, **capture only**: viewfinder, shutter (DNG plus negative), last-shot thumbnail, Darkroom button. The camera is shut down in `onPause`, so it never runs behind the darkroom screens. |
+| `Lab.kt` | Process-wide singleton. It owns the GPU thread (with `GpuFilmLab`), the `io` executor (every `Negatives` call, in order, so `markDeveloped` can't run before `save`), the in-memory `cached` last frame, and the **one** develop `Job` at a time. Activities register as `Lab.Listener` in onResume/onPause. A develop survives leaving the screen that started it. |
+| `DarkroomActivity.kt` | Gallery: a `GridView` of negatives (cover = latest develop preview, else the viewfinder thumb), a job banner and per-tile progress. Long-press to delete. |
+| `DevelopActivity.kt` | One negative: preview, stock/EV/grain (remembered in SharedPreferences `develop`) and Develop. Tapping the preview opens the full JPEG via `ACTION_VIEW`. |
 | `CameraController.kt` | Camera2 RAW session on its own handler thread: preview to `TextureView`, `capture()` → `(Image, TotalCaptureResult)`. |
 | `RawFrame.kt` | Bayer buffer and calibration (black/white, WB gains, CCM, lens-shading map, CFA shift) and the centre-weighted log meter (`meterScale(ev)`). |
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
 | `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). |
-| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, plus `developed` stock list), `<id>.jpg` (viewfinder thumbnail). The JSON is written last and marks the negative complete. |
+| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
 | `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`, named `<id>.dng` / `<id>_<stock>.jpg`. |
 
 ### GPU pipeline (`GpuFilmLab.develop`, shaders in `app/src/main/assets/shaders/`)

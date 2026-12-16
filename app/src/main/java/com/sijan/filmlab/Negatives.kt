@@ -18,31 +18,53 @@ import java.util.Locale
  *
  * Each negative is the exact [RawFrame] the camera produced: `<id>.raw` holds the Bayer
  * buffer byte for byte, `<id>.json` holds every calibration value (floats stored as
- * doubles, so they round-trip bit-exactly), `<id>.jpg` is a small viewfinder thumbnail.
- * Developing a stored negative is therefore identical to developing straight after capture.
- * The JSON is written last: a negative without it is incomplete and is not listed.
+ * doubles, so they round-trip bit-exactly), `<id>.jpg` is a small viewfinder thumbnail and
+ * `<id>.dev.jpg` a screen-sized preview of the latest develop. Developing a stored negative
+ * is identical to developing straight after capture. The JSON is written last: a negative
+ * without it is incomplete and is not listed.
  *
- * Not thread-safe on its own: MainActivity calls every write from one IO thread.
+ * Not thread-safe on its own: every call goes through [Lab.io], one thread, in order.
  */
 class Negatives(ctx: Context) {
     private val dir = File(ctx.filesDir, "negatives").apply { mkdirs() }
 
-    class Entry(val id: String, val taken: Long, val thumb: File, val developed: List<String>, val bytes: Long)
+    /** One develop of a negative. The first negatives only recorded the stock: the rest is null for them. */
+    class Dev(val stock: String, val ev: Float?, val grain: Float?, val uri: String?, val at: Long?)
+
+    class Entry(
+        val id: String, val taken: Long, val thumb: File, val preview: File,
+        val developed: List<Dev>, val bytes: Long,
+    ) {
+        /** Best image to show for this negative: the latest develop, else the viewfinder thumbnail. */
+        val cover: File get() = if (preview.exists()) preview else thumb
+    }
 
     private fun raw(id: String) = File(dir, "$id.raw")
     private fun meta(id: String) = File(dir, "$id.json")
     private fun thumb(id: String) = File(dir, "$id.jpg")
+    private fun preview(id: String) = File(dir, "$id.dev.jpg")
 
     fun count() = dir.list()?.count { it.endsWith(".json") } ?: 0
 
-    fun list(): List<Entry> = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
-        val id = f.name.removeSuffix(".json")
-        runCatching {
-            val m = JSONObject(f.readText())
-            val dev = m.getJSONArray("developed")
-            Entry(id, m.getLong("taken"), thumb(id), List(dev.length()) { dev.getString(it) }, raw(id).length())
-        }.getOrNull()?.takeIf { raw(id).exists() }
-    }.sortedByDescending { it.taken }
+    fun list(): List<Entry> = dir.list().orEmpty()
+        .filter { it.endsWith(".json") }
+        .mapNotNull { get(it.removeSuffix(".json")) }
+        .sortedByDescending { it.taken }
+
+    fun get(id: String): Entry? = runCatching {
+        if (!raw(id).exists()) return null
+        val m = JSONObject(meta(id).readText())
+        val dev = m.getJSONArray("developed")
+        val devs = List(dev.length()) { i ->
+            val o = dev.optJSONObject(i)
+            if (o == null) Dev(dev.getString(i), null, null, null, null)
+            else Dev(
+                o.getString("stock"), o.optFloat("ev"), o.optFloat("grain"),
+                o.optString("uri").ifEmpty { null }, o.optLong("at").takeIf { it > 0 },
+            )
+        }
+        Entry(id, m.getLong("taken"), thumb(id), preview(id), devs, raw(id).length())
+    }.getOrNull()
 
     fun save(id: String, f: RawFrame, thumbnail: Bitmap?) {
         val tmp = File(dir, "$id.raw.tmp")
@@ -51,7 +73,7 @@ class Negatives(ctx: Context) {
             while (b.hasRemaining()) ch.write(b)
         }
         check(tmp.renameTo(raw(id))) { "could not store raw data" }
-        thumbnail?.let { t -> FileOutputStream(thumb(id)).use { t.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+        thumbnail?.let { writeJpeg(thumb(id), it, 85) }
         val m = JSONObject().apply {
             put("taken", System.currentTimeMillis())
             put("width", f.width); put("height", f.height); put("rowStride", f.rowStride)
@@ -83,16 +105,26 @@ class Negatives(ctx: Context) {
         )
     }
 
-    /** Records that [id] was developed with [stockId]. No-op if the negative was deleted. */
-    fun markDeveloped(id: String, stockId: String) {
+    /** Records a develop of [id] and stores its [preview]. No-op if the negative was deleted. */
+    fun markDeveloped(id: String, d: Dev, preview: Bitmap?) {
         if (!meta(id).exists()) return
+        preview?.let { writeJpeg(preview(id), it, 90) }
         val m = JSONObject(meta(id).readText())
-        m.getJSONArray("developed").put(stockId)
+        m.getJSONArray("developed").put(JSONObject().apply {
+            put("stock", d.stock); put("ev", d.ev?.toDouble()); put("grain", d.grain?.toDouble())
+            put("uri", d.uri); put("at", d.at)
+        })
         writeMeta(id, m)
     }
 
     fun delete(id: String) {
-        meta(id).delete(); raw(id).delete(); thumb(id).delete()
+        meta(id).delete(); raw(id).delete(); thumb(id).delete(); preview(id).delete()
+    }
+
+    private fun writeJpeg(f: File, b: Bitmap, q: Int) {
+        val tmp = File(f.path + ".tmp")
+        FileOutputStream(tmp).use { b.compress(Bitmap.CompressFormat.JPEG, q, it) }
+        check(tmp.renameTo(f)) { "could not store ${f.name}" }
     }
 
     private fun writeMeta(id: String, m: JSONObject) {
@@ -103,6 +135,7 @@ class Negatives(ctx: Context) {
 
     companion object {
         fun newId(): String = SimpleDateFormat("'FILM_'yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        private fun JSONObject.optFloat(k: String) = optDouble(k).takeIf { !it.isNaN() }?.toFloat()
         private fun floats(a: FloatArray) = JSONArray().also { j -> a.forEach { j.put(it.toDouble()) } }
         private fun floats(j: JSONArray) = FloatArray(j.length()) { j.getDouble(it).toFloat() }
     }

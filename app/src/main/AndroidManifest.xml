@@ -18,5 +18,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".DarkroomActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name=".DevelopActivity"
+            android:exported="false"
+            android:parentActivityName=".DarkroomActivity"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>
