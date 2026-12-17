@@ -18,6 +18,17 @@
         <item name="android:textColor">#E8DCC8</item>
         <item name="android:maxLines">2</item>
     </style>
+    <!-- A control over the viewfinder: the same caption-over-value, on a dark pill. -->
+    <style name="Control.Pill">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_weight">0</item>
+        <item name="android:minWidth">64dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:background">@drawable/pill</item>
+    </style>
     <style name="DialLabel" parent="Label">
         <item name="android:textAllCaps">true</item>
         <item name="android:letterSpacing">0.08</item>

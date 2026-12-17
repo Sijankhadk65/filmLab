@@ -123,8 +123,9 @@ class GpuFilmLab(private val ctx: Context) {
         progress: (String, Float) -> Unit
     ): Result {
         val t0 = System.nanoTime()
-        val w = f.width; val h = f.height
-        val umPerPx = FilmStock.FRAME_WIDTH_UM / w
+        // Only the format's crop is developed, as that much film.
+        val (cropX, cropY, w, h) = f.crop
+        val umPerPx = FilmFormat.of(f.format).umPerPx(w, h)
         val expScale = f.meterScale(ev + f.captureEv)
         val textures = ArrayList<Int>()
         fun keep(t: Int) = t.also { textures.add(it) }
@@ -134,8 +135,12 @@ class GpuFilmLab(private val ctx: Context) {
         val texRaw = keep(tex(GLES30.GL_R16UI, w, h))
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 2)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, f.rowStride / 2)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_SKIP_PIXELS, cropX)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_SKIP_ROWS, cropY)
         f.data.position(0)
         GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES30.GL_RED_INTEGER, GLES30.GL_UNSIGNED_SHORT, f.data)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_SKIP_PIXELS, 0)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_SKIP_ROWS, 0)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
 
@@ -164,8 +169,10 @@ class GpuFilmLab(private val ctx: Context) {
         u4f("uBlack", f.black); u1f("uWhite", f.white); u4f("uGains", f.gains)
         u1f("uClip", minOf(f.gains[0], minOf(f.gains[1], f.gains[2]), f.gains[3]))
         u1i("uHasShading", if (hasShading) 1 else 0)
-        u2f("uShadingScale", (sc - 1f) / (sc * (w - 1f)), (sr - 1f) / (sr * (h - 1f)))
-        u2f("uShadingBias", 0.5f / sc, 0.5f / sr)
+        // The shading map spans the whole sensor frame; the crop starts cropX, cropY into it.
+        val shX = (sc - 1f) / (sc * (f.width - 1f)); val shY = (sr - 1f) / (sr * (f.height - 1f))
+        u2f("uShadingScale", shX, shY)
+        u2f("uShadingBias", 0.5f / sc + cropX * shX, 0.5f / sr + cropY * shY)
         dispatch(w, h); checkGl("normalize")
 
         // --- 2. demosaic + colour matrix
@@ -238,7 +245,9 @@ class GpuFilmLab(private val ctx: Context) {
         u2i("uSize", w, h); u1i("uLayers", stock.layers)
         u3f("uMlog", gp.mlog); u3f("uSlog", gp.slog); u3f("uRmax", gp.rmax); u3f("uLamScale", gp.lamScale)
         GLES30.glUniform3ui(loc("uSeed"), seed, seed + 7919, seed + 15838)
-        val tile = 128
+        // Larger formats put more grains in each pixel: smaller tiles keep each dispatch as
+        // short as a 35 mm one (the watchdog). Only the scheduling changes, not the grain.
+        val tile = if (umPerPx > 12.0) 64 else 128
         val tilesX = (w + tile - 1) / tile; val tilesY = (h + tile - 1) / tile
         val total = tilesX * tilesY
         var done = 0

@@ -390,3 +390,65 @@ class DevelopButton @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
         }
     }
 }
+
+/**
+ * Drawn over the viewfinder: the film format's frame (the rest masked off, like a camera's
+ * frame lines) and a composition grid inside it. The viewfinder shows the sensor upright, its
+ * long side vertical, so a format's long side runs down the screen.
+ */
+class FrameOverlayView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
+    enum class Grid(val label: String) { OFF("Off"), THIRDS("Thirds"), GOLDEN("Golden"), CROSS("Cross"), DIAGONALS("Diagonals") }
+
+    private val dp = resources.displayMetrics.density
+    var format: FilmFormat = FilmFormat.SENSOR
+        set(v) { if (field !== v) { field = v; invalidate() } }
+    var grid: Grid = Grid.OFF
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    private val mask = Paint().apply { color = 0xD80E0D0C.toInt() }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1f * dp; color = 0x99F3E9D8.toInt()
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 0.8f * dp; color = 0x66F3E9D8.toInt()
+    }
+
+    /** The format's frame in view pixels, centred, long side vertical. */
+    fun frameRect(w: Float = width.toFloat(), h: Float = height.toFloat()): RectF {
+        if (format.native) return RectF(0f, 0f, w, h)
+        val a = format.aspect.toFloat()
+        val fw: Float; val fh: Float
+        if (h / w > a) { fw = w; fh = w * a } else { fh = h; fw = h / a }
+        return RectF((w - fw) / 2, (h - fh) / 2, (w + fw) / 2, (h + fh) / 2)
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val r = frameRect(w, h)
+        if (!format.native) {
+            c.drawRect(0f, 0f, w, r.top, mask); c.drawRect(0f, r.bottom, w, h, mask)
+            c.drawRect(0f, r.top, r.left, r.bottom, mask); c.drawRect(r.right, r.top, w, r.bottom, mask)
+            c.drawRect(r, edge)
+        }
+        fun lines(vararg f: Float) {
+            for (t in f) {
+                c.drawLine(r.left + r.width() * t, r.top, r.left + r.width() * t, r.bottom, line)
+                c.drawLine(r.left, r.top + r.height() * t, r.right, r.top + r.height() * t, line)
+            }
+        }
+        when (grid) {
+            Grid.OFF -> {}
+            Grid.THIRDS -> lines(1 / 3f, 2 / 3f)
+            Grid.GOLDEN -> lines(0.381966f, 0.618034f)
+            Grid.CROSS -> {
+                val s = 14 * dp
+                c.drawLine(r.centerX() - s, r.centerY(), r.centerX() + s, r.centerY(), edge)
+                c.drawLine(r.centerX(), r.centerY() - s, r.centerX(), r.centerY() + s, edge)
+            }
+            Grid.DIAGONALS -> {
+                c.drawLine(r.left, r.top, r.right, r.bottom, line)
+                c.drawLine(r.right, r.top, r.left, r.bottom, line)
+            }
+        }
+    }
+}

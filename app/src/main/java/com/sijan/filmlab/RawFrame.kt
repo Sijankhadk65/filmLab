@@ -32,7 +32,12 @@ class RawFrame(
     val rotation: Int,             // degrees to rotate the output for display
     /** Stops this shot was exposed away from auto exposure (EV compensation or manual ISO/shutter). */
     val captureEv: Float = 0f,
+    /** [FilmFormat] id: the develop crops to it. */
+    val format: String = FilmFormat.SENSOR.id,
 ) {
+    /** The part of the frame that is developed: x, y, width, height (see [FilmFormat.crop]). */
+    val crop: IntArray get() = FilmFormat.of(format).crop(width, height)
+
     private fun sample(x: Int, y: Int): Float {
         val raw = data.getShort(y * rowStride + x * 2).toInt() and 0xFFFF
         val b = black[(y and 1) * 2 + (x and 1)]
@@ -40,16 +45,18 @@ class RawFrame(
     }
 
     /**
-     * Centre-weighted log-average meter, like a lab scanner's auto exposure. The develop adds
+     * Centre-weighted log-average meter over the format's crop, like a lab scanner's auto
+     * exposure. The develop adds
      * [captureEv] to [ev] so a deliberately under/over-exposed shot stays that way.
      */
     fun meterScale(ev: Float): Float {
         val clip = minOf(gains[0], minOf(gains[1], gains[2]), gains[3])
         var sum = 0.0; var n = 0
-        var y = (height * 0.2).toInt() and 1.inv()
-        while (y < height * 0.8 - 2) {
-            var x = (width * 0.2).toInt() and 1.inv()
-            while (x < width * 0.8 - 2) {
+        val (cx, cy, cw, ch) = crop
+        var y = (cy + ch * 0.2).toInt() and 1.inv()
+        while (y < cy + ch * 0.8 - 2) {
+            var x = (cx + cw * 0.2).toInt() and 1.inv()
+            while (x < cx + cw * 0.8 - 2) {
                 val q = FloatArray(4)
                 for (j in 0..1) for (i in 0..1) {
                     val c = ((y + j + cfaShiftY) and 1) * 2 + ((x + i + cfaShiftX) and 1)
@@ -70,7 +77,8 @@ class RawFrame(
     }
 
     companion object {
-        fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f): RawFrame {
+        fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f,
+                 format: String = FilmFormat.SENSOR.id): RawFrame {
             val plane = image.planes[0]
             val src = plane.buffer.duplicate()
             val data = ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
@@ -110,7 +118,7 @@ class RawFrame(
 
             return RawFrame(
                 image.width, image.height, data, plane.rowStride, sx, sy, black, white, gains, ccm,
-                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv
+                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format
             )
         }
     }

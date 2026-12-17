@@ -97,7 +97,8 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
     }
 
     private fun describe(e: Negatives.Entry): String {
-        val last = e.developed.lastOrNull() ?: return "Negative · not developed"
+        val last = e.developed.lastOrNull()
+            ?: return "Negative · " + (if (e.format.native) "" else "${e.format.name} · ") + "not developed"
         val how = if (last.ev != null && last.grain != null) " · %+.1f EV · grain %.1f×".format(last.ev, last.grain) else ""
         return Lab.stockShortName(last.stock) + how + " · tap to open"
     }

@@ -24,6 +24,8 @@ data class CaptureSettings(
     /** Exposure compensation in 1/3 stops; used while ISO or shutter is auto. */
     val evThirds: Int = 0,
     val flash: Boolean = false,
+    /** [FilmFormat] id: the frame the shot is cropped to when developed. */
+    val format: String = FilmFormat.SENSOR.id,
 ) {
     val autoExposure: Boolean get() = !isoManual && !shutterManual
     val ev: Float get() = evThirds / 3f
@@ -35,6 +37,7 @@ data class CaptureSettings(
             .putBoolean("isoManual", isoManual).putInt("iso", iso)
             .putBoolean("shutterManual", shutterManual).putLong("shutterNs", shutterNs)
             .putInt("evThirds", evThirds).putBoolean("flash", flash)
+            .putString("format", format)
             .apply()
     }
 
@@ -48,6 +51,7 @@ data class CaptureSettings(
                 p.getBoolean("isoManual", d.isoManual), p.getInt("iso", d.iso),
                 p.getBoolean("shutterManual", d.shutterManual), p.getLong("shutterNs", d.shutterNs),
                 p.getInt("evThirds", d.evThirds), p.getBoolean("flash", d.flash),
+                FilmFormat.of(p.getString("format", d.format)).id,
             )
         }
 

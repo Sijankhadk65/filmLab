@@ -33,6 +33,9 @@ import kotlin.math.roundToInt
  * viewfinder; see [CaptureSettings] and [CameraController] for what they do. The lens is
  * saved apart from the settings ("lens" in the "camera" preferences): changing it reopens
  * the camera, and each lens limits the saved settings to its own ranges.
+ *
+ * Over the viewfinder: the film format (masked frame; see [FilmFormat]) and a composition
+ * grid ("grid" in the "camera" preferences; view only).
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var viewfinder: TextureView
@@ -44,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var meterScale: ExposureMeterView
     private lateinit var panel: LinearLayout
     private lateinit var dial: DialView
+    private lateinit var overlay: FrameOverlayView
     private var dialFor: String? = null          // which control the dial's scale is set up for
     private lateinit var ctl: Map<String, TextView>
 
@@ -88,7 +92,11 @@ class MainActivity : AppCompatActivity() {
         meterScale = findViewById(R.id.meterScale)
         panel = findViewById(R.id.panel)
         dial = findViewById(R.id.panelDial)
-        ctl = mapOf("lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
+        overlay = findViewById(R.id.frameOverlay)
+        overlay.grid = FrameOverlayView.Grid.entries.firstOrNull {
+            it.name == getSharedPreferences("camera", MODE_PRIVATE).getString("grid", null)
+        } ?: FrameOverlayView.Grid.OFF
+        ctl = mapOf("format" to R.id.ctlFormat, "grid" to R.id.ctlGrid, "lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
             "shutter" to R.id.ctlShutter, "ev" to R.id.ctlEv, "flash" to R.id.ctlFlash)
             .mapValues { findViewById(it.value) }
         settings = CaptureSettings.load(this)
@@ -222,6 +230,12 @@ class MainActivity : AppCompatActivity() {
     private fun onSlider(p: Int) {
         val s = settings
         val m = p - 1
+        if (open == "grid") {
+            val g = FrameOverlayView.Grid.entries[p.coerceIn(0, FrameOverlayView.Grid.entries.size - 1)]
+            overlay.grid = g
+            getSharedPreferences("camera", MODE_PRIVATE).edit().putString("grid", g.name).apply()
+            refreshControls(); return
+        }
         if (open == "lens") {
             val l = lenses.getOrNull(p) ?: return
             lens = l
@@ -239,6 +253,7 @@ class MainActivity : AppCompatActivity() {
             "iso" -> if (p == 0) s.copy(isoManual = false) else s.copy(isoManual = true, iso = isoSteps[m])
             "shutter" -> if (p == 0) s.copy(shutterManual = false) else s.copy(shutterManual = true, shutterNs = shutterSteps[m])
             "ev" -> s.copy(evThirds = evRange.first + p)
+            "format" -> s.copy(format = FilmFormat.ALL[p.coerceIn(0, FilmFormat.ALL.size - 1)].id)
             else -> s
         })
     }
@@ -282,6 +297,10 @@ class MainActivity : AppCompatActivity() {
         dialFor = o
         val auto = { _: Int -> autoReadout(o) }
         when (o) {
+            "format" -> dial.setScale(FilmFormat.ALL.size, 56f, { FilmFormat.ALL[it].label }, { true },
+                { FilmFormat.ALL[it].readout })
+            "grid" -> dial.setScale(FrameOverlayView.Grid.entries.size, 72f, { FrameOverlayView.Grid.entries[it].label },
+                { true }, { FrameOverlayView.Grid.entries[it].label })
             "lens" -> dial.setScale(lenses.size, 64f, { lenses[it].label }, { !lenses[it].crop }, { lenses[it].readout })
             "focus" -> {
                 val labels = focusLabels()
@@ -314,6 +333,8 @@ class MainActivity : AppCompatActivity() {
         dial.dimmed = o == "ev" && s.isoManual && s.shutterManual
         dial.setValue(when (o) {
             "lens" -> lenses.indexOf(lens).coerceAtLeast(0)
+            "format" -> FilmFormat.ALL.indexOf(FilmFormat.of(s.format))
+            "grid" -> overlay.grid.ordinal
             "focus" -> if (s.focusManual) 1 + focusIndex(s.focusDiopters) else 0
             "wb" -> 1 + awbPresets.indexOfFirst { it.first == s.awbMode }   // -1 (auto) -> 0
             "iso" -> if (s.isoManual) 1 + isoSteps.indexOf(s.iso).coerceAtLeast(0) else 0
@@ -329,6 +350,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshControls() {
         val s = settings
+        val fmt = FilmFormat.of(s.format)
+        overlay.format = fmt
+        setCtl("format", "Format", fmt.label, !fmt.native)
+        setCtl("grid", "Grid", overlay.grid.label, overlay.grid != FrameOverlayView.Grid.OFF)
         lens.let { l -> setCtl("lens", "Lens", if (l == null) "—" else if (l.front) "Front" else "${l.equivMm}mm",
             l != null && l !== Lens.default(lenses)) }
         setCtl("focus", "Focus", if (s.focusManual) focusText(s.focusDiopters) else "A", s.focusManual)
@@ -430,14 +455,21 @@ class MainActivity : AppCompatActivity() {
         val rotation = if (cam.lens.front) (cam.sensorOrientation - deviceDeg + 360) % 360
             else (cam.sensorOrientation + deviceDeg) % 360
         val id = Negatives.newId()
-        val thumb: Bitmap? = viewfinder.getBitmap(240, 320)
+        val format = settings.format
+        // The thumbnail shows the frame the format will develop.
+        val thumb: Bitmap? = viewfinder.getBitmap(240, 320)?.let { b ->
+            val r = overlay.frameRect(b.width.toFloat(), b.height.toFloat())
+            if (FilmFormat.of(format).native) b
+            else Bitmap.createBitmap(b, r.left.toInt(), r.top.toInt(),
+                r.width().toInt().coerceIn(1, b.width), r.height().toInt().coerceIn(1, b.height))
+        }
         // a quick blink of the viewfinder says the shot was taken
         viewfinder.animate().alpha(0.2f).setDuration(60).withEndAction { viewfinder.animate().alpha(1f).setDuration(220).start() }.start()
         // Only long exposures say anything while the shutter is open.
         if (settings.shutterManual && settings.shutterNs >= 500_000_000L) note("Exposing…", sticky = true)
         cam.capture { image, captureResult, shot ->
             try {
-                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv)
+                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv, format)
                 val dngError = try { Saver.saveDng(this, cam.chars, captureResult, image, rotation, id); null }
                     catch (e: Exception) { e.message ?: e.toString() }
                 image.close()
