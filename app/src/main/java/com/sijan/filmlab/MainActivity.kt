@@ -29,8 +29,10 @@ import kotlin.math.roundToInt
  * happens in [DarkroomActivity] / [DevelopActivity]. The camera is closed whenever this
  * screen is not in front (onPause), so it is never running behind the darkroom.
  *
- * Capture controls (focus, white balance, ISO, shutter, EV, flash) live under the
- * viewfinder; see [CaptureSettings] and [CameraController] for what they do.
+ * Capture controls (lens, focus, white balance, ISO, shutter, EV, flash) live under the
+ * viewfinder; see [CaptureSettings] and [CameraController] for what they do. The lens is
+ * saved apart from the settings ("lens" in the "camera" preferences): changing it reopens
+ * the camera, and each lens limits the saved settings to its own ranges.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var viewfinder: TextureView
@@ -54,6 +56,16 @@ class MainActivity : AppCompatActivity() {
     private var lastMeterUi = 0L
 
     private var camera: CameraController? = null
+    private var lenses: List<Lens> = emptyList()
+    private var lens: Lens? = null
+    /** The previous camera is still closing; the next one opens when it has (UI thread). */
+    private var closing = false
+    private val reopen = object : Runnable {
+        override fun run() {
+            if (shooting) viewfinder.postDelayed(this, 300)   // let the shot finish first
+            else if (camera?.lens !== lens) closeCamera()
+        }
+    }
     private var shooting = false                 // UI thread only
     private var lastId: String? = null           // UI thread only
     private var deviceDeg = 0
@@ -76,10 +88,14 @@ class MainActivity : AppCompatActivity() {
         meterScale = findViewById(R.id.meterScale)
         panel = findViewById(R.id.panel)
         dial = findViewById(R.id.panelDial)
-        ctl = mapOf("focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
+        ctl = mapOf("lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
             "shutter" to R.id.ctlShutter, "ev" to R.id.ctlEv, "flash" to R.id.ctlFlash)
             .mapValues { findViewById(it.value) }
         settings = CaptureSettings.load(this)
+        lenses = try { Lens.list(getSystemService(android.hardware.camera2.CameraManager::class.java)) }
+            catch (e: Exception) { emptyList() }
+        val saved = getSharedPreferences("camera", MODE_PRIVATE).getString("lens", null)
+        lens = lenses.firstOrNull { it.key == saved } ?: Lens.default(lenses)
         for ((name, v) in ctl) v.setOnClickListener { onControl(name) }
         dial.onChange = { onSlider(it) }
         refreshControls()
@@ -113,27 +129,44 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         orientation.disable()
-        camera?.shutdown(); camera = null
+        viewfinder.removeCallbacks(reopen)
+        closeCamera()
         if (shooting) { shooting = false; shutter.isEnabled = true }
         super.onPause()
     }
 
+    /**
+     * Shuts the camera down; once it is fully closed (so the viewfinder is free), opens the
+     * current [lens] again if this screen is still in front.
+     */
+    private fun closeCamera() {
+        val old = camera ?: return
+        camera = null; closing = true
+        old.shutdown {
+            runOnUiThread {
+                closing = false
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) maybeOpenCamera()
+            }
+        }
+    }
+
     private fun maybeOpenCamera() {
-        if (camera != null || !viewfinder.isAvailable) return
+        if (camera != null || closing || !viewfinder.isAvailable) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-        val cam = CameraController(this, viewfinder) { msg ->
+        val l = lens ?: return note("No camera with RAW support found", error = true)
+        val cam = CameraController(this, l, viewfinder) { msg ->
             runOnUiThread { note(msg, error = true); shooting = false; shutter.isEnabled = true }
         }
         camera = cam
         cam.open()
-        if (!cam.isInitialized()) return
         // What this camera can do
         isoSteps = CaptureSettings.ISO_STEPS.filter { it in cam.isoRange.lower..cam.isoRange.upper }
         shutterSteps = CaptureSettings.SHUTTER_STEPS.map { (it * 1e9).toLong() }
             .filter { it in cam.exposureRange.lower..cam.exposureRange.upper }
         awbPresets = CaptureSettings.AWB_PRESETS.filter { it.first in cam.awbModes }
         evRange = cam.evThirdsRange()
-        settings = sanitize(settings)
+        settings = sanitize(CaptureSettings.load(this))   // from the saved values, not the last lens's limits
+        dialFor = null
         cam.onMeter = { runOnUiThread { showMeter(); if (open != null) syncDial() } }
         cam.apply(settings)
         refreshControls()
@@ -167,6 +200,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onControl(name: String) {
         val cam = camera
+        if (name == "lens" && lenses.size < 2) { note("This phone has one RAW camera."); return }
         if (name == "flash") {
             if (cam == null || !cam.hasFlash) { note("This camera has no flash."); return }
             change(settings.copy(flash = !settings.flash)); return
@@ -188,6 +222,16 @@ class MainActivity : AppCompatActivity() {
     private fun onSlider(p: Int) {
         val s = settings
         val m = p - 1
+        if (open == "lens") {
+            val l = lenses.getOrNull(p) ?: return
+            lens = l
+            getSharedPreferences("camera", MODE_PRIVATE).edit().putString("lens", l.key).apply()
+            refreshControls()
+            // Reopen once the dial has settled, not on every step it passes.
+            viewfinder.removeCallbacks(reopen)
+            viewfinder.postDelayed(reopen, 350)
+            return
+        }
         change(when (open) {
             "focus" -> if (p == 0) s.copy(focusManual = false) else s.copy(focusManual = true, focusDiopters = focusAt(m))
             "wb" -> s.copy(awbMode = if (p == 0) android.hardware.camera2.CameraMetadata.CONTROL_AWB_MODE_AUTO
@@ -238,6 +282,7 @@ class MainActivity : AppCompatActivity() {
         dialFor = o
         val auto = { _: Int -> autoReadout(o) }
         when (o) {
+            "lens" -> dial.setScale(lenses.size, 64f, { lenses[it].label }, { !lenses[it].crop }, { lenses[it].readout })
             "focus" -> {
                 val labels = focusLabels()
                 dial.setScale(focusSteps + 2, 8f, { labels[it - 1] }, { it == 0 || (it - 1) in labels },
@@ -268,6 +313,7 @@ class MainActivity : AppCompatActivity() {
         val s = settings
         dial.dimmed = o == "ev" && s.isoManual && s.shutterManual
         dial.setValue(when (o) {
+            "lens" -> lenses.indexOf(lens).coerceAtLeast(0)
             "focus" -> if (s.focusManual) 1 + focusIndex(s.focusDiopters) else 0
             "wb" -> 1 + awbPresets.indexOfFirst { it.first == s.awbMode }   // -1 (auto) -> 0
             "iso" -> if (s.isoManual) 1 + isoSteps.indexOf(s.iso).coerceAtLeast(0) else 0
@@ -283,6 +329,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshControls() {
         val s = settings
+        lens.let { l -> setCtl("lens", "Lens", if (l == null) "—" else if (l.front) "Front" else "${l.equivMm}mm",
+            l != null && l !== Lens.default(lenses)) }
         setCtl("focus", "Focus", if (s.focusManual) focusText(s.focusDiopters) else "A", s.focusManual)
         setCtl("wb", "WB", if (s.awbMode in awbPresets.map { it.first }) wbText(s.awbMode) else "A", s.awbMode in awbPresets.map { it.first })
         setCtl("iso", "ISO", if (s.isoManual) "${s.iso}" else "A", s.isoManual)
@@ -378,7 +426,9 @@ class MainActivity : AppCompatActivity() {
         val cam = camera ?: return
         if (shooting) return
         shooting = true; shutter.isEnabled = false
-        val rotation = (cam.sensorOrientation + deviceDeg) % 360
+        // A front camera faces the other way, so the phone's turn counts backwards.
+        val rotation = if (cam.lens.front) (cam.sensorOrientation - deviceDeg + 360) % 360
+            else (cam.sensorOrientation + deviceDeg) % 360
         val id = Negatives.newId()
         val thumb: Bitmap? = viewfinder.getBitmap(240, 320)
         // a quick blink of the viewfinder says the shot was taken
