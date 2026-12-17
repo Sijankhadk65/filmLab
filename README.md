@@ -160,7 +160,8 @@ On the phone:
 
 ## Desktop tool (`desktop/`)
 
-It's the same model, run on CPU in C with OpenMP, for your DNGs or any photo:
+It's the same model, run on CPU in C with OpenMP, for camera raws (DNG, ARW, NEF, CR2, RAF,
+RW2, read with rawpy/LibRaw) or any photo:
 
 ```bash
 pip install numpy opencv-python rawpy     # make_spectral.py also needs colour-science
@@ -172,7 +173,8 @@ python desktop/filmsim.py PXL_20261216.dng --format 66   # 6x6: square crop, as 
 `--format` takes the app's film formats (`sensor`, `135`, `half`, `645`, `66`, `67`, `69`,
 `xpan`): the image is cropped to the format's aspect and treated as that much film, so grain,
 halation and optics scale with the frame. A small image at a large format puts a lot of film
-in each pixel and develops slowly. Without `--format` the whole image is 36 mm wide, as before.
+in each pixel and develops slowly. Without `--format` the whole image is 36 mm along its long side, as on the phone (a full-frame
+camera's raw is then at its real size).
 
 `grain.c` is a line-for-line twin of `grain.comp`. It compiles itself on first run and
 needs `gcc`. On Windows, use WSL.

@@ -63,8 +63,9 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   lens-shading lookup is offset on the CPU (`uShadingBias`), not in the shader. Larger formats
   use 64 px grain tiles (`umPerPx > 12`): scheduling only, `grain.comp` is unchanged.
   `desktop/filmsim.py --format <id>` does the same (`FORMATS`, `format_crop`,
-  `format_um_per_px` mirror `FilmFormat.kt`: keep them in step). Without `--format` it keeps
-  its old rule, 36 mm across the image's width.
+  `format_um_per_px` mirror `FilmFormat.kt`: keep them in step). Without `--format` the whole
+  image is 36 mm along its long side, as in the app (owner decision 2026-12-17; it used to be
+  the width, which made portrait DNGs, turned upright by rawpy, ~25% finer-grained).
 - Format baseline (2026-12-17, Pixel 7 Pro): 6×6, Cine 800T spectral, indoor: 107 s,
   45.3 billion grains, 3072×3072. No GL errors.
 

@@ -158,8 +158,8 @@ def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None
             um_per_px=None):
     lib = lib or load_lib()
     h, w, _ = lin.shape
-    if um_per_px is None:   # frame_px: treat input as a crop of a wider frame
-        um_per_px = 36000.0 / (frame_px or w)
+    if um_per_px is None:   # 36 mm along the long side, as the app; frame_px: input is a crop of a wider frame
+        um_per_px = 36000.0 / (frame_px or max(w, h))
     t0 = time.time()
     k = meter(lin, ev)
     E = lin * k
@@ -241,7 +241,7 @@ def main():
     ap.add_argument("--stock", default="portra400_spectral")
     ap.add_argument("--ev", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=1234)
-    ap.add_argument("--frame-px", type=int, help="width of the full 36mm frame in px if input is a crop")
+    ap.add_argument("--frame-px", type=int, help="long side of the full 36mm frame in px if input is a crop")
     ap.add_argument("--grain", type=float, default=1.0, help="grain size multiplier")
     ap.add_argument("--format", choices=list(FORMATS),
                     help="film format: crop to its aspect and size the film by it, as the app does")
