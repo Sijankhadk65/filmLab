@@ -3,6 +3,7 @@
 
     python filmsim.py PXL_123.dng --stock portra400_spectral --ev 0 -o out.jpg
     python filmsim.py photo.jpg --stock trix400          # sRGB input also works
+    python filmsim.py PXL_123.dng --format 66            # 6x6: square crop, 56 mm of film
 
 Pipeline (identical to the phone):
   RAW -> linear scene RGB -> meter -> halation -> emulsion layer exposure
@@ -23,6 +24,44 @@ if not os.path.exists(STOCKS):
 ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets")
 LN10 = math.log(10.0)
 LOG_MID = math.log10(0.18)
+
+# Film formats, as in the app's FilmFormat.kt (keep the two in step): id -> (name, long mm,
+# short mm). The image is cropped (centred, even-aligned) to the format's aspect and treated
+# as that much film, so grain, halation and optics scale with the frame. "sensor" is the
+# uncropped frame, 36 mm along its long side.
+FORMATS = {
+    "sensor": ("Sensor", 36.0, 27.0),
+    "135": ("35 mm", 36.0, 24.0),
+    "half": ("Half frame", 24.0, 18.0),
+    "645": ("6x4.5", 56.0, 42.0),
+    "66": ("6x6", 56.0, 56.0),
+    "67": ("6x7", 70.0, 56.0),
+    "69": ("6x9", 84.0, 56.0),
+    "xpan": ("Panoramic", 65.0, 24.0),
+}
+
+
+def format_crop(w, h, fmt):
+    """(x, y, width, height) of format `fmt` in a w x h image: FilmFormat.crop."""
+    if fmt == "sensor":
+        return 0, 0, w, h
+    _, lm, sm = FORMATS[fmt]
+    aspect = lm / sm
+    landscape = w >= h
+    long_, short = (w, h) if landscape else (h, w)
+    cl, cs = long_, short
+    if long_ / short > aspect:
+        cl = int(short * aspect)
+    else:
+        cs = int(long_ / aspect)
+    cl &= ~1; cs &= ~1
+    cw, ch = (cl, cs) if landscape else (cs, cl)
+    return ((w - cw) // 2) & ~1, ((h - ch) // 2) & ~1, cw, ch
+
+
+def format_um_per_px(cw, ch, fmt):
+    """Film per pixel for a crop of format `fmt`: FilmFormat.umPerPx."""
+    return FORMATS[fmt][1] * 1000.0 / max(cw, ch)
 
 
 def load_lib():
@@ -115,10 +154,12 @@ def print_fit(stock):
 
 
 # ---------------------------------------------------------------- pipeline
-def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None, grain_scale=1.0):
+def develop(lin, stock, ev=0.0, seed=1234, lib=None, verbose=True, frame_px=None, grain_scale=1.0,
+            um_per_px=None):
     lib = lib or load_lib()
     h, w, _ = lin.shape
-    um_per_px = 36000.0 / (frame_px or w)   # frame_px: treat input as a crop of a wider frame
+    if um_per_px is None:   # frame_px: treat input as a crop of a wider frame
+        um_per_px = 36000.0 / (frame_px or w)
     t0 = time.time()
     k = meter(lin, ev)
     E = lin * k
@@ -202,12 +243,23 @@ def main():
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--frame-px", type=int, help="width of the full 36mm frame in px if input is a crop")
     ap.add_argument("--grain", type=float, default=1.0, help="grain size multiplier")
+    ap.add_argument("--format", choices=list(FORMATS),
+                    help="film format: crop to its aspect and size the film by it, as the app does")
     ap.add_argument("-o", "--output")
     a = ap.parse_args()
     stocks = {s["id"]: s for s in json.load(open(STOCKS))["stocks"]}
     if a.stock not in stocks:
         sys.exit("stocks: " + ", ".join(stocks))
-    img, _ = develop(read_linear(a.input), stocks[a.stock], a.ev, a.seed, frame_px=a.frame_px, grain_scale=a.grain)
+    if a.format and a.frame_px:
+        sys.exit("--format and --frame-px both set the film size: use one")
+    lin = read_linear(a.input)
+    um = None
+    if a.format:
+        x, y, cw, ch = format_crop(lin.shape[1], lin.shape[0], a.format)
+        lin = np.ascontiguousarray(lin[y:y + ch, x:x + cw])
+        um = format_um_per_px(cw, ch, a.format)
+        print(f"{FORMATS[a.format][0]}: {cw}x{ch} px, {um:.2f} um/px")
+    img, _ = develop(lin, stocks[a.stock], a.ev, a.seed, frame_px=a.frame_px, grain_scale=a.grain, um_per_px=um)
     out = a.output or os.path.splitext(a.input)[0] + f"_{a.stock}.jpg"
     cv2.imwrite(out, cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
     print("saved", out)

@@ -166,7 +166,13 @@ It's the same model, run on CPU in C with OpenMP, for your DNGs or any photo:
 pip install numpy opencv-python rawpy     # make_spectral.py also needs colour-science
 python desktop/filmsim.py PXL_20261216.dng --stock portra400_spectral --ev 0.3
 python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
+python desktop/filmsim.py PXL_20261216.dng --format 66   # 6x6: square crop, as 56 mm of film
 ```
+
+`--format` takes the app's film formats (`sensor`, `135`, `half`, `645`, `66`, `67`, `69`,
+`xpan`): the image is cropped to the format's aspect and treated as that much film, so grain,
+halation and optics scale with the frame. A small image at a large format puts a lot of film
+in each pixel and develops slowly. Without `--format` the whole image is 36 mm wide, as before.
 
 `grain.c` is a line-for-line twin of `grain.comp`. It compiles itself on first run and
 needs `gcc`. On Windows, use WSL.
