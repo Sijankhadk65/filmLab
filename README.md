@@ -14,6 +14,11 @@ model of silver-halide grains, not a noise overlay.
 2. **Normalize.** Applies the sensor's black and white levels, lens-shading gains and
    white-balance gains. That's calibration only; none of Google's "look" gets in.
 3. **Demosaic.** Malvar-He-Cutler 5×5, then the sensor's colour matrix to linear sRGB.
+   **Sensor colour noise is removed here**, before the film sees the scene: a film photo's
+   only noise is its grain. It's a joint bilateral filter on chroma only (luma is left alone),
+   at full and half resolution. Its strength comes from the noise profile Camera2 reports for
+   the frame (stored with the negative), so daylight shots are barely touched and dim ones are
+   cleaned hard. Negatives shot before this have no profile and skip it.
 4. **Meter.** Centre-weighted log average, like a lab scanner (adjust with the EV slider).
    The capture exposure carries through: a shot taken 1 stop under auto (EV compensation,
    or manual ISO/shutter) develops 1 stop darker. Auto shots develop as before.

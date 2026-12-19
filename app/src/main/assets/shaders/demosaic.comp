@@ -8,6 +8,8 @@ layout(rgba16f, binding = 1) writeonly uniform image2D uLinear;
 uniform ivec2 uSize;
 uniform ivec2 uCfaShift;
 uniform mat3 uCcm;   // camera RGB (white balanced) -> linear sRGB
+uniform int uClamp;  // 0 when the chroma denoise follows: it needs the noise unclipped
+                     // (clipping lifts the mean of dark channels) and clamps itself
 
 int refl(int v, int n) { if (v < 0) v = -v; if (v >= n) v = 2 * n - 2 - v; return v; }
 float m(ivec2 p, int dx, int dy) {
@@ -35,6 +37,7 @@ void main() {
     else if (c == 3) rgb = vec3(diag, gAt, C);     // B site
     else if (c == 1) rgb = vec3(horiz, C, vert);   // G in R row
     else             rgb = vec3(vert, C, horiz);   // G in B row
-    rgb = max(uCcm * max(rgb, 0.0), 0.0);
+    if (uClamp == 1) rgb = max(uCcm * max(rgb, 0.0), 0.0);
+    else rgb = uCcm * rgb;
     imageStore(uLinear, p, vec4(rgb, 1.0));
 }

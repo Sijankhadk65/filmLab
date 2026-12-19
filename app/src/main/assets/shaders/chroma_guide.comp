@@ -1,0 +1,29 @@
+#version 310 es
+// Chroma denoise 2/4: the guide the denoise compares pixels by: the image smoothed with a
+// 5x5 binomial (a Gaussian of sigma 1), so the range weights are not themselves noise.
+// With uHalve = 1 it instead averages 2x2 blocks (the half-res pass's input).
+precision highp float; precision highp int; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uSrc;
+layout(rgba16f, binding = 1) writeonly uniform image2D uDst;
+uniform ivec2 uSize;     // of uSrc
+uniform ivec2 uDstSize;
+uniform int uHalve;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uDstSize.x || p.y >= uDstSize.y) return;
+    vec3 acc = vec3(0.0);
+    if (uHalve == 1) {
+        for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++)
+            acc += imageLoad(uSrc, min(p * 2 + ivec2(i, j), uSize - 1)).rgb;
+        acc *= 0.25;
+    } else {
+        const float K[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
+        for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++)
+            acc += K[i] * K[j] * imageLoad(uSrc, clamp(p + ivec2(i - 2, j - 2), ivec2(0), uSize - 1)).rgb;
+        acc /= 256.0;
+    }
+    imageStore(uDst, p, vec4(acc, 1.0));
+}

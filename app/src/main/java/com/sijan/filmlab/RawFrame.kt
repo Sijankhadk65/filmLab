@@ -13,7 +13,8 @@ import kotlin.math.pow
  * Untouched Bayer data plus the metadata needed to interpret it.
  * Nothing from Google's image pipeline is applied: no HDR+, no tone map,
  * no denoise, no sharpening. Only the sensor's calibration (black/white
- * level, lens-shading gains) and the white-balance / colour matrix numbers.
+ * level, lens-shading gains) and the white-balance / colour matrix numbers. The sensor's
+ * noise profile is kept so the develop can remove the sensor's colour noise itself.
  */
 class RawFrame(
     val width: Int,
@@ -34,9 +35,26 @@ class RawFrame(
     val captureEv: Float = 0f,
     /** [FilmFormat] id: the develop crops to it. */
     val format: String = FilmFormat.SENSOR.id,
+    /** Camera2 SENSOR_NOISE_PROFILE: (S, O) per CFA channel [R, Geven, Godd, B], flattened.
+     *  The noise variance of a normalised raw value x is S*x + O. Null on older negatives. */
+    val noise: FloatArray? = null,
 ) {
     /** The part of the frame that is developed: x, y, width, height (see [FilmFormat.crop]). */
     val crop: IntArray get() = FilmFormat.of(format).crop(width, height)
+
+    /** The noise profile as (S, O) per camera channel R, G, B, or null if there is none. */
+    fun noiseRgb(): Pair<FloatArray, FloatArray>? {
+        val n = noise ?: return null
+        val s = FloatArray(n.size / 2) { n[2 * it] }; val o = FloatArray(n.size / 2) { n[2 * it + 1] }
+        val rgb = when (s.size) {
+            4 -> floatArrayOf(s[0], 0.5f * (s[1] + s[2]), s[3]) to floatArrayOf(o[0], 0.5f * (o[1] + o[2]), o[3])
+            3 -> s to o
+            1 -> FloatArray(3) { s[0] } to FloatArray(3) { o[0] }
+            else -> return null
+        }
+        val ok = (rgb.first + rgb.second).all { it.isFinite() && it >= 0f } && rgb.first.any { it > 0f }
+        return rgb.takeIf { ok }
+    }
 
     private fun sample(x: Int, y: Int): Float {
         val raw = data.getShort(y * rowStride + x * 2).toInt() and 0xFFFF
@@ -116,9 +134,13 @@ class RawFrame(
             val lsm = result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
             val shading = lsm?.let { FloatArray(it.gainFactorCount).also { a -> it.copyGainFactors(a, 0) } }
 
+            val noise = result.get(CaptureResult.SENSOR_NOISE_PROFILE)?.let { p ->
+                FloatArray(p.size * 2) { i -> (if (i % 2 == 0) p[i / 2].first else p[i / 2].second).toFloat() }
+            }
+
             return RawFrame(
                 image.width, image.height, data, plane.rowStride, sx, sy, black, white, gains, ccm,
-                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format
+                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format, noise
             )
         }
     }

@@ -1,0 +1,47 @@
+#version 310 es
+// Chroma denoise 3/4: joint bilateral on chroma (rgb - Y) only; luma is passed through
+// untouched. Neighbours count when the guide's luma and chroma differ from the centre by no
+// more than the local sensor noise explains, so the strength follows the noise profile: hard
+// in the dark, next to nothing where real colour texture stands above the noise.
+// Tiled by uOffset (the GPU watchdog). desktop/filmsim.py chroma_denoise is the same filter.
+precision highp float; precision highp int;
+precision highp sampler2D; precision highp image2D;
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba16f, binding = 0) readonly uniform image2D uSrc;    // linear sRGB
+layout(rgba16f, binding = 1) readonly uniform image2D uGuide;  // chroma_guide.comp of uSrc
+layout(binding = 2) uniform sampler2D uSigma;                   // chroma_sigma.comp
+layout(rgba16f, binding = 3) writeonly uniform image2D uDst;
+
+uniform ivec2 uSize, uOffset;
+uniform vec2 uSigmaUv;      // uSigma's uv per pixel here: uv = (p + 0.5) * uSigmaUv
+uniform vec2 uSigScale;     // (luma, chroma) multipliers on uSigma
+
+const int R = 7;            // disc radius, px
+const float SIGMA_S = 3.0;  // spatial Gaussian, px
+const float K_Y = 2.0, K_C = 2.5;   // range limits, in noise sigmas
+const float GUIDE = 0.2734; // noise std left after the 5x5 binomial
+const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + uOffset;
+    if (p.x >= uSize.x || p.y >= uSize.y) return;
+    vec2 s = texture(uSigma, (vec2(p) + 0.5) * uSigmaUv).xy * uSigScale * (GUIDE * vec2(K_Y, K_C));
+    // a difference of two guide pixels has twice the variance
+    vec2 inv = 1.0 / (4.0 * s * s + 1e-20);
+    vec3 g0 = imageLoad(uGuide, p).rgb;
+    float y0 = dot(g0, LUM); vec3 c0 = g0 - y0;
+    vec3 acc = vec3(0.0); float wsum = 0.0;
+    for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
+        int d2 = dx * dx + dy * dy;
+        if (d2 > R * R) continue;
+        ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), uSize - 1);
+        vec3 g = imageLoad(uGuide, q).rgb;
+        float y = dot(g, LUM); vec3 dc = (g - y) - c0;
+        float w = exp(-float(d2) / (2.0 * SIGMA_S * SIGMA_S) - dot(dc, dc) * inv.y - (y - y0) * (y - y0) * inv.x);
+        vec3 v = imageLoad(uSrc, q).rgb;
+        acc += w * (v - dot(v, LUM)); wsum += w;
+    }
+    vec3 v0 = imageLoad(uSrc, p).rgb;
+    imageStore(uDst, p, vec4(dot(v0, LUM) + acc / wsum, 1.0));
+}
