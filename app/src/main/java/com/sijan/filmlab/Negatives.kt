@@ -92,7 +92,6 @@ class Negatives(ctx: Context) {
             put("rotation", f.rotation)
             put("captureEv", f.captureEv.toDouble())
             put("format", f.format)
-            if (f.noise != null) put("noise", floats(f.noise))
             put("developed", JSONArray())
         }
         writeMeta(id, m)
@@ -115,7 +114,6 @@ class Negatives(ctx: Context) {
             m.getInt("rotation"),
             m.optDouble("captureEv", 0.0).toFloat(),   // older negatives: auto exposure
             m.optString("format", FilmFormat.SENSOR.id),  // older negatives: the whole sensor
-            m.optJSONArray("noise")?.let { floats(it) },  // older negatives: none, no chroma denoise
         )
     }
 

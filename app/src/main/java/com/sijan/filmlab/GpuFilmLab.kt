@@ -16,7 +16,7 @@ import kotlin.math.min
 
 /**
  * The darkroom. Off-screen OpenGL ES 3.1 compute pipeline:
- *   normalize -> demosaic -> chroma denoise -> halation -> expose -> grain -> optics blur -> print
+ *   normalize -> demosaic -> halation -> expose -> grain -> optics blur -> print
  * Spectral stocks (measured data, see [Spectral]) swap two stages:
  *   expose -> expose_spectral + DIR-coupler blur + couple;  print -> print_spectral
  * Must be created and used on a single thread.
@@ -26,37 +26,7 @@ class GpuFilmLab(private val ctx: Context) {
     private lateinit var context: EGLContext
     private lateinit var surface: EGLSurface
     private val progs = HashMap<String, Int>()
-    private companion object {
-        const val READ_ONLY = 0x88B8; const val WRITE_ONLY = 0x88B9
-        /** Demosaicing averages and correlates the channels: measured chroma noise is ~0.55x
-         *  what the per-pixel noise profile predicts (MHC 0.53, the desktop's AHD 0.56); luma
-         *  matches. Same constant in desktop/filmsim.py. */
-        const val CHROMA_DEMOSAIC = 0.55f
-        val LUM = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
-
-        /** Inverse of a row-major 3x3, or null if it is singular. */
-        fun invert3(m: FloatArray): FloatArray? {
-            val a = m.map { it.toDouble() }
-            val c00 = a[4] * a[8] - a[5] * a[7]; val c01 = a[5] * a[6] - a[3] * a[8]; val c02 = a[3] * a[7] - a[4] * a[6]
-            val det = a[0] * c00 + a[1] * c01 + a[2] * c02
-            if (kotlin.math.abs(det) < 1e-9) return null
-            val r = doubleArrayOf(
-                c00, a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
-                c01, a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
-                c02, a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3],
-            )
-            return FloatArray(9) { (r[it] / det).toFloat() }
-        }
-
-        /** For rgb = ccm * cam with independent noise per camera channel: the weights w with
-         *  var(Y) = sum w_k var(cam_k), and the same for the chroma rgb - Y (r, g, b summed). */
-        fun noiseWeights(ccm: FloatArray): Pair<FloatArray, FloatArray> {
-            val ty = FloatArray(3) { k -> (0 until 3).sumOf { r -> (LUM[r] * ccm[r * 3 + k]).toDouble() }.toFloat() }
-            val luma = FloatArray(3) { ty[it] * ty[it] }
-            val chroma = FloatArray(3) { k -> (0 until 3).sumOf { r -> (ccm[r * 3 + k] - ty[k]).toDouble().let { it * it } }.toFloat() }
-            return luma to chroma
-        }
-    }
+    private companion object { const val READ_ONLY = 0x88B8; const val WRITE_ONLY = 0x88B9 }
 
     class Result(val bitmap: Bitmap, val grains: Double, val seconds: Double)
 
@@ -79,8 +49,7 @@ class GpuFilmLab(private val ctx: Context) {
         surface = EGL14.eglCreatePbufferSurface(display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent failed" }
         for (name in listOf("normalize", "demosaic", "halation", "blur", "expose", "grain", "print",
-                "expose_spectral", "couple", "print_spectral",
-                "chroma_sigma", "chroma_guide", "chroma_denoise", "chroma_merge")) progs[name] = compile(name)
+                "expose_spectral", "couple", "print_spectral")) progs[name] = compile(name)
     }
 
     fun release() {
@@ -148,30 +117,6 @@ class GpuFilmLab(private val ctx: Context) {
         // result is back in src
     }
 
-    /** chroma_guide.comp: 5x5 binomial of src, or with [halve] its 2x2 block means. */
-    private fun chromaGuide(src: Int, dst: Int, w: Int, h: Int, dw: Int, dh: Int, halve: Boolean) {
-        use("chroma_guide")
-        img(0, src, READ_ONLY, GLES30.GL_RGBA16F); img(1, dst, WRITE_ONLY, GLES30.GL_RGBA16F)
-        u2i("uSize", w, h); u2i("uDstSize", dw, dh); u1i("uHalve", if (halve) 1 else 0)
-        dispatch(dw, dh)
-    }
-
-    /** chroma_denoise.comp, tiled so no single dispatch trips the GPU watchdog. */
-    private fun chromaDenoise(src: Int, guide: Int, sigma: Int, dst: Int, w: Int, h: Int,
-                              sigmaUvX: Float, sigmaUvY: Float, lumaScale: Float, chromaScale: Float) {
-        use("chroma_denoise")
-        img(0, src, READ_ONLY, GLES30.GL_RGBA16F); img(1, guide, READ_ONLY, GLES30.GL_RGBA16F)
-        bindTex(2, sigma); img(3, dst, WRITE_ONLY, GLES30.GL_RGBA16F)
-        u2i("uSize", w, h); u2f("uSigmaUv", sigmaUvX, sigmaUvY); u2f("uSigScale", lumaScale, chromaScale)
-        val tile = 512
-        for (ty in 0 until (h + tile - 1) / tile) for (tx in 0 until (w + tile - 1) / tile) {
-            u2i("uOffset", tx * tile, ty * tile)
-            GLES31.glDispatchCompute(tile / 16, tile / 16, 1)
-            GLES30.glFinish()
-        }
-        GLES31.glMemoryBarrier(GLES31.GL_ALL_BARRIER_BITS)
-    }
-
     // ---------------------------------------------------------------- develop
     fun develop(
         f: RawFrame, stock: FilmStock, ev: Float, grainScale: Float, seed: Int,
@@ -230,55 +175,11 @@ class GpuFilmLab(private val ctx: Context) {
         u2f("uShadingBias", 0.5f / sc + cropX * shX, 0.5f / sr + cropY * shY)
         dispatch(w, h); checkGl("normalize")
 
-        // --- 2. demosaic + colour matrix (unclamped when the chroma denoise follows)
-        val noise = f.noiseRgb()
-        val ccmInv = invert3(f.ccm)
-        val denoise = noise != null && ccmInv != null
+        // --- 2. demosaic + colour matrix
         use("demosaic")
         img(0, texMosaic, READ_ONLY, GLES30.GL_R32F); img(1, texA, WRITE_ONLY, GLES30.GL_RGBA16F)
         u2i("uSize", w, h); u2i("uCfaShift", f.cfaShiftX, f.cfaShiftY); mat3("uCcm", f.ccm)
-        u1i("uClamp", if (denoise) 0 else 1)
         dispatch(w, h); checkGl("demosaic")
-
-        // --- 2b. sensor colour noise. A film photo's only noise is its grain, so the sensor's
-        // chroma noise is removed before the film sees the scene; luma is left alone. Strength
-        // comes from the frame's noise profile (older negatives have none and skip this).
-        // Full-res pass, then the same filter at half res for reach; result back in texA,
-        // clamped to >= 0 only now (the demosaic left the noise unclipped).
-        var texC = 0   // a third full-size texture; the spectral path reuses it
-        if (denoise) {
-            progress("Removing sensor colour noise…", 0.01f)
-            texC = keep(tex(GLES30.GL_RGBA16F, w, h))
-            // expected noise on the quarter grid, in texQ2 (free until halation)
-            use("chroma_sigma")
-            img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texShade)
-            img(2, texQ2, WRITE_ONLY, GLES30.GL_RGBA16F)
-            u2i("uSize", w, h); u2i("uQSize", qw, qh); mat3("uCcmInv", ccmInv!!); u4f("uGains", f.gains)
-            u3f("uNoiseS", noise!!.first); u3f("uNoiseO", noise.second)
-            val (lumaW2, chromaW2) = noiseWeights(f.ccm)
-            u3f("uLumaW2", lumaW2); u3f("uChromaW2", chromaW2)
-            u1i("uHasShading", if (hasShading) 1 else 0)
-            u2f("uShadingScale", shX, shY)
-            u2f("uShadingBias", 0.5f / sc + cropX * shX, 0.5f / sr + cropY * shY)
-            dispatch(qw, qh)
-            val qu = 1f / (4 * qw); val qv = 1f / (4 * qh)
-            chromaGuide(texA, texC, w, h, w, h, halve = false)
-            chromaDenoise(texA, texC, texQ2, texB, w, h, qu, qv, 1f, CHROMA_DEMOSAIC)
-            // half res: 2x2 means leave about 1/2 the luma noise, and the first pass and the
-            // means together about 1/4 of the chroma noise
-            val hw = (w + 1) / 2; val hh = (h + 1) / 2
-            val texH1 = keep(tex(GLES30.GL_RGBA16F, hw, hh, linear = true))
-            val texH2 = keep(tex(GLES30.GL_RGBA16F, hw, hh))
-            val texH3 = keep(tex(GLES30.GL_RGBA16F, hw, hh, linear = true))
-            chromaGuide(texB, texH1, w, h, hw, hh, halve = true)
-            chromaGuide(texH1, texH2, hw, hh, hw, hh, halve = false)
-            chromaDenoise(texH1, texH2, texQ2, texH3, hw, hh, 2 * qu, 2 * qv, 0.5f, CHROMA_DEMOSAIC / 4)
-            use("chroma_merge")
-            img(0, texB, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texH1); bindTex(2, texH3)
-            img(3, texA, WRITE_ONLY, GLES30.GL_RGBA16F)
-            u2i("uSize", w, h); u2f("uHalfUv", 1f / (2 * hw), 1f / (2 * hh))
-            dispatch(w, h); checkGl("chroma denoise")
-        }
 
         // --- 3. halation
         use("halation")
@@ -313,7 +214,7 @@ class GpuFilmLab(private val ctx: Context) {
         } else {
             texCurves = keep(tex(GLES30.GL_RGBA32F, sp.curveWidth, 3))
             GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, sp.curveWidth, 3, GLES30.GL_RGBA, GLES30.GL_FLOAT, sp.curveTexture())
-            if (texC == 0) texC = keep(tex(GLES30.GL_RGBA16F, w, h))
+            val texC = keep(tex(GLES30.GL_RGBA16F, w, h))
             use("expose_spectral")
             img(0, texA, READ_ONLY, GLES30.GL_RGBA16F); bindTex(1, texQ1)
             img(2, texB, WRITE_ONLY, GLES30.GL_RGBA16F); img(3, texC, WRITE_ONLY, GLES30.GL_RGBA16F)

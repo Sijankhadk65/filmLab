@@ -7,8 +7,7 @@ silver-halide film simulation (OpenGL ES 3.1 compute). Read `README.md` for the 
 ## Rules (from the owner, do not relax)
 
 - **Ask before changing** the grain algorithm, the stock parameters (`stocks.json`), or the
-  colour pipeline (normalize → demosaic/CCM → chroma denoise → expose → print, plus
-  `FilmStock.printFit`).
+  colour pipeline (normalize → demosaic/CCM → expose → print, plus `FilmStock.printFit`).
   Don't change the film model to make something compile or run.
 - `desktop/grain.c` is a **line-for-line twin** of `app/src/main/assets/shaders/grain.comp`.
   Change both in the same commit.
@@ -17,8 +16,6 @@ silver-halide film simulation (OpenGL ES 3.1 compute). Read `README.md` for the 
   desktop one and only falls back to the app's if it's missing. Keep them **byte-identical**
   (check with `diff -q`).
 - Shaders must pass `glslangValidator` (ES 310 compute).
-  It isn't on the PATH: the SDK has one at `$ANDROID_HOME/emulator/lib64/vulkan/glslangValidator`
-  without the exec bit, so copy it somewhere and `chmod +x`.
 - Commit after each working step with a clear message, then push to `origin main`.
 
 ## Build, install, debug
@@ -69,12 +66,6 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   `format_um_per_px` mirror `FilmFormat.kt`: keep them in step). Without `--format` the whole
   image is 36 mm along its long side, as in the app (owner decision 2026-12-17; it used to be
   the width, which made portrait DNGs, turned upright by rawpy, ~25% finer-grained).
-- **Owner decision (2026-12-19): the sensor's colour noise is removed before the film.** Dim
-  shots showed per-pixel RGB speckle: sensor noise (one frame, no ISP denoise), raised by the
-  meter and the film's contrast, not grain. Fix: noise-profile-driven chroma-only denoise after
-  the demosaic (pipeline step 2b). Luma noise is left alone on purpose. `desktop/filmsim.py`
-  does the same (`chroma_denoise`, reading the DNG `NoiseProfile`; `--no-denoise` skips it):
-  keep it in step with the `chroma_*.comp` shaders.
 - Format baseline (2026-12-17, Pixel 7 Pro): 6×6, Cine 800T spectral, indoor: 107 s,
   45.3 billion grains, 3072×3072. No GL errors.
 
@@ -93,23 +84,13 @@ adb logcat -s FilmLab:V AndroidRuntime:E
 | `GpuFilmLab.kt` | Off-screen EGL pbuffer context and the 7-pass compute pipeline. **Single-threaded**: create and use it on the darkroom thread only. |
 | `FilmStock.kt` | Parses `stocks.json`, solves grain radius from RMS granularity (`grainMuUm`, `grainParams`), and does print colour timing (`printFit`). A stock with `"spectral"` gets a `Spectral` and skips the parametric fields. |
 | `Spectral.kt` | Loads a baked spectral asset (`assets/spectral/*.json`, made by `desktop/make_spectral.py` from spektrafilm profiles): exposure matrix, curve texture (rows: negative, negative before DIR couplers, paper), DIR matrix, and an SSBO of 81 wavelength samples. |
-| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, `captureEv`, `noise` (Camera2 `SENSOR_NOISE_PROFILE`, absent on negatives from before 2026-12-19), plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
+| `Negatives.kt` | Develop-later store in `filesDir/negatives/`: `<id>.raw` (Bayer buffer, byte-exact), `<id>.json` (all `RawFrame` calibration, floats stored as doubles so they round-trip bit-exactly, `captureEv`, plus a `developed` list of `{stock, ev, grain, uri, at}`; the first negatives stored bare stock-id strings and are still read), `<id>.jpg` (viewfinder thumbnail), `<id>.dev.jpg` (1080 px preview of the latest develop). The JSON is written last and marks the negative complete. |
 | `Saver.kt` | DNG (via `DngCreator`) and JPEG into MediaStore `Pictures/FilmLab`, named `<id>.dng` / `<id>_<stock>.jpg`. |
 
 ### GPU pipeline (`GpuFilmLab.develop`, shaders in `app/src/main/assets/shaders/`)
 
 1. `normalize.comp`: R16UI raw → R32F mosaic (black/white, WB gains, lens shading)
 2. `demosaic.comp`: Malvar-He-Cutler 5×5 + CCM → linear sRGB, RGBA16F `texA`
-   2b. Sensor chroma denoise (`chroma_sigma` → `chroma_guide` → `chroma_denoise` → half-res
-   repeat → `chroma_merge`), result back in `texA`. Only when the negative has a `noise`
-   profile. `chroma_sigma` carries the profile (var = S·x + O) through WB, shading and CCM to
-   per-pixel luma/chroma σ on the quarter grid (`texQ2`, free until halation). Chroma σ is
-   scaled by `CHROMA_DEMOSAIC = 0.55` (demosaicing averages the channels; measured). The
-   denoise is tiled 512² with `glFinish`. It allocates `texC`, which the spectral path reuses.
-   When it runs, `demosaic.comp` skips its >= 0 clamps (`uClamp = 0`) and `chroma_merge`
-   clamps at the end: clipping noise first lifts the mean of dark channels (blue most), which
-   the denoise would keep as a magenta cast in dim shots. The desktop can't do this (rawpy
-   output is already clipped), so dim DNGs there keep a slight blue lift.
 3. `halation.comp`: ¼-res threshold → `blur.comp` (separable Gaussian, 2 dispatches)
 4. `expose.comp`: spectral sensitivity matrix + H&D curves → density `texB`. It also writes
    per-workgroup expected grain counts to an SSBO (binding 3), which are summed on the CPU
