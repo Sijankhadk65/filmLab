@@ -40,6 +40,8 @@ class Negatives(ctx: Context) {
         val id: String, val taken: Long, val thumb: File, val preview: File,
         val developed: List<Dev>, val hasNegative: Boolean, val bytes: Long,
         val format: FilmFormat = FilmFormat.SENSOR,
+        /** Stock id of the film it was shot on (develops only as that), or null. */
+        val film: String? = null,
     ) {
         /** Best image to show for this negative: the latest develop, else the viewfinder thumbnail. */
         val cover: File get() = if (preview.exists()) preview else thumb
@@ -70,7 +72,8 @@ class Negatives(ctx: Context) {
         }
         val r = raw(id)
         Entry(id, m.getLong("taken"), thumb(id), preview(id), devs, r.exists(), r.length(),
-            FilmFormat.of(m.optString("format", FilmFormat.SENSOR.id)))
+            FilmFormat.of(m.optString("format", FilmFormat.SENSOR.id)),
+            m.optString("film").ifEmpty { null })
     }.getOrNull()
 
     fun save(id: String, f: RawFrame, thumbnail: Bitmap?) {
@@ -92,6 +95,7 @@ class Negatives(ctx: Context) {
             put("rotation", f.rotation)
             put("captureEv", f.captureEv.toDouble())
             put("format", f.format)
+            if (f.film != null) put("film", f.film)
             put("developed", JSONArray())
         }
         writeMeta(id, m)
@@ -114,6 +118,7 @@ class Negatives(ctx: Context) {
             m.getInt("rotation"),
             m.optDouble("captureEv", 0.0).toFloat(),   // older negatives: auto exposure
             m.optString("format", FilmFormat.SENSOR.id),  // older negatives: the whole sensor
+            m.optString("film").ifEmpty { null },          // no film loaded: any stock
         )
     }
 

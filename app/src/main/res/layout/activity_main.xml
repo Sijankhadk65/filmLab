@@ -35,6 +35,7 @@
         app:layout_constraintEnd_toEndOf="parent">
 
         <TextView android:id="@+id/ctlFormat" style="@style/Control.Pill" />
+        <TextView android:id="@+id/ctlFilm" style="@style/Control.Pill" android:layout_marginStart="8dp" />
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <TextView android:id="@+id/ctlGrid" style="@style/Control.Pill" />
     </LinearLayout>

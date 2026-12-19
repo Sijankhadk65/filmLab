@@ -61,6 +61,15 @@ exposure relative to auto.
 | EV | exposure compensation ±3 in 1/3 stops; used unless ISO and shutter are both manual | |
 | Flash | off | on: pre-flash metering in auto exposure, a full flash in manual |
 
+**Film** (the pill beside the format, over the viewfinder) loads a stock, like setting a
+film camera's film-speed dial. The ISO is fixed at the stock's box speed (`iso` in
+`stocks.json`, for example 400 for Portra 400), so the meter picks the shutter for that film,
+and the shot can only be developed as that stock. "None" leaves the ISO free and the stock
+is chosen in Develop, as before. In dim light a slow film asks for long times: the camera
+uses them, and the meter shows any time slower than 1/30 s in red. If a stock's speed is
+outside what the lens's sensor can do, the sensor uses the nearest ISO it has; the exposure
+is still metered for it.
+
 With ISO or shutter manual, the shot's settings are computed from the viewfinder's auto
 exposure. The meter line shows what the shot will use and how many stops that is from auto,
 and the negative records it as `captureEv`. White balance needs nothing extra: the RAW

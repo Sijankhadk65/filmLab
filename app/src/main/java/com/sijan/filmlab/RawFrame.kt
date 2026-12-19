@@ -34,6 +34,8 @@ class RawFrame(
     val captureEv: Float = 0f,
     /** [FilmFormat] id: the develop crops to it. */
     val format: String = FilmFormat.SENSOR.id,
+    /** Stock id of the film loaded when it was shot: it develops only as that stock. Null: any. */
+    val film: String? = null,
 ) {
     /** The part of the frame that is developed: x, y, width, height (see [FilmFormat.crop]). */
     val crop: IntArray get() = FilmFormat.of(format).crop(width, height)
@@ -78,7 +80,7 @@ class RawFrame(
 
     companion object {
         fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f,
-                 format: String = FilmFormat.SENSOR.id): RawFrame {
+                 format: String = FilmFormat.SENSOR.id, film: String? = null): RawFrame {
             val plane = image.planes[0]
             val src = plane.buffer.duplicate()
             val data = ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
@@ -118,7 +120,7 @@ class RawFrame(
 
             return RawFrame(
                 image.width, image.height, data, plane.rowStride, sx, sy, black, white, gains, ccm,
-                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format
+                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format, film
             )
         }
     }

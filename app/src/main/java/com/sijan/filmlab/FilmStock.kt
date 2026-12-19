@@ -19,6 +19,8 @@ import kotlin.math.sqrt
 class FilmStock(o: JSONObject, val spectral: Spectral? = null) {
     val id: String = o.getString("id")
     val name: String = o.getString("name")
+    /** Box speed: what the camera meters for when this film is loaded. Not part of the model. 0 = unknown. */
+    val iso: Int = o.optInt("iso", 0)
     val bw: Boolean = o.getString("type") == "bw"
     val layers: Int = if (bw) 1 else 3
 

@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 /**
  * One negative: the latest develop (or the viewfinder thumbnail) large, plus stock / EV /
  * grain and Develop. The job itself runs in [Lab], so leaving this screen doesn't stop it.
+ * A shot taken with a film loaded develops only as that stock: the stock dial is fixed on it.
  */
 class DevelopActivity : AppCompatActivity(), Lab.Listener {
     companion object {
@@ -24,6 +25,8 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
 
     private lateinit var id: String
     private var entry: Negatives.Entry? = null
+    /** The stock the shot was taken on, if a film was loaded: the only one it develops as. */
+    private var film: FilmStock? = null
     private lateinit var title: TextView
     private lateinit var preview: ImageView
     private lateinit var stockDial: DialView
@@ -82,12 +85,14 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
             if (r == null) {
                 // Not on disk: only developable while it's still the in-memory last shot.
                 entry = null
+                lockFilm(Lab.cached?.takeIf { it.first == id }?.second?.film)
                 title.text = "Negative not stored"
                 if (Lab.cached?.first != id) { status.text = "This picture no longer exists."; setDevelopable(false) }
                 return@fromIo
             }
             val (e, bmp) = r
             entry = e
+            lockFilm(e.film)
             title.text = Lab.dateText(e.taken)
             preview.setImageBitmap(bmp)
             // After a develop the negative is deleted: then this screen just shows the picture.
@@ -96,17 +101,28 @@ class DevelopActivity : AppCompatActivity(), Lab.Listener {
         }
     }
 
+    /** Fixes the stock dial on the film the shot was taken on (none: the dial is free). */
+    private fun lockFilm(id: String?) {
+        film = id?.let { Lab.stock(it) }
+        val f = film ?: run { stockDial.isEnabled = true; stockDial.dimmed = false; return }
+        stockDial.setValue(Lab.stocks.indexOf(f))
+        stockDial.isEnabled = false; stockDial.dimmed = true
+        stockDial.invalidate()
+    }
+
     private fun describe(e: Negatives.Entry): String {
+        val shotOn = film?.let { "Shot on ${Lab.shortName(it.name)} · " } ?: ""
         val last = e.developed.lastOrNull()
-            ?: return "Negative · " + (if (e.format.native) "" else "${e.format.name} · ") + "not developed"
+            ?: return "Negative · " + shotOn + (if (e.format.native) "" else "${e.format.name} · ") + "not developed"
         val how = if (last.ev != null && last.grain != null) " · %+.1f EV · grain %.1f×".format(last.ev, last.grain) else ""
         return Lab.stockShortName(last.stock) + how + " · tap to open"
     }
 
     private fun develop() {
-        val stock = Lab.stocks[stockDial.value]
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putString("stock", stock.id).putInt("ev", evBar.value).putInt("grain", grainBar.value).apply()
+        val stock = film ?: Lab.stocks[stockDial.value]
+        // The loaded film's stock isn't remembered as a choice for the next free negative.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().apply { if (film == null) putString("stock", stock.id) }
+            .putInt("ev", evBar.value).putInt("grain", grainBar.value).apply()
         if (!Lab.develop(id, stock, ev, grain)) status.text = "Busy with another shot"
     }
 

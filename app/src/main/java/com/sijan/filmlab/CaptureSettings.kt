@@ -26,6 +26,12 @@ data class CaptureSettings(
     val flash: Boolean = false,
     /** [FilmFormat] id: the frame the shot is cropped to when developed. */
     val format: String = FilmFormat.SENSOR.id,
+    /**
+     * Stock id of the loaded film, or null for none. A loaded film fixes the ISO at its box
+     * speed (the camera screen keeps [isoManual]/[iso] in step), and its shots develop only
+     * as that stock.
+     */
+    val film: String? = null,
 ) {
     val autoExposure: Boolean get() = !isoManual && !shutterManual
     val ev: Float get() = evThirds / 3f
@@ -37,7 +43,7 @@ data class CaptureSettings(
             .putBoolean("isoManual", isoManual).putInt("iso", iso)
             .putBoolean("shutterManual", shutterManual).putLong("shutterNs", shutterNs)
             .putInt("evThirds", evThirds).putBoolean("flash", flash)
-            .putString("format", format)
+            .putString("format", format).putString("film", film)
             .apply()
     }
 
@@ -52,6 +58,7 @@ data class CaptureSettings(
                 p.getBoolean("shutterManual", d.shutterManual), p.getLong("shutterNs", d.shutterNs),
                 p.getInt("evThirds", d.evThirds), p.getBoolean("flash", d.flash),
                 FilmFormat.of(p.getString("format", d.format)).id,
+                p.getString("film", null),
             )
         }
 

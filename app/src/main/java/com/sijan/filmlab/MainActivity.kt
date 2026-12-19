@@ -34,8 +34,12 @@ import kotlin.math.roundToInt
  * saved apart from the settings ("lens" in the "camera" preferences): changing it reopens
  * the camera, and each lens limits the saved settings to its own ranges.
  *
- * Over the viewfinder: the film format (masked frame; see [FilmFormat]) and a composition
- * grid ("grid" in the "camera" preferences; view only).
+ * Over the viewfinder: the film format (masked frame; see [FilmFormat]), the loaded film and
+ * a composition grid ("grid" in the "camera" preferences; view only).
+ *
+ * Loading a film works like a film camera's film-speed dial: the ISO is fixed at the
+ * stock's box speed ("iso" in stocks.json), so the meter picks the shutter for that film,
+ * and its shots develop only as that stock. Shutter times longer than [SLOW_NS] show in red.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var viewfinder: TextureView
@@ -58,6 +62,9 @@ class MainActivity : AppCompatActivity() {
     private var awbPresets = CaptureSettings.AWB_PRESETS
     private var evRange = -9..9                  // thirds
     private var lastMeterUi = 0L
+    /** Stocks that can be loaded: those with a box speed. */
+    private val films by lazy { Lab.stocks.filter { it.iso > 0 } }
+    private fun filmStock(s: CaptureSettings) = s.film?.let { id -> films.firstOrNull { it.id == id } }
 
     private var camera: CameraController? = null
     private var lenses: List<Lens> = emptyList()
@@ -96,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         overlay.grid = FrameOverlayView.Grid.entries.firstOrNull {
             it.name == getSharedPreferences("camera", MODE_PRIVATE).getString("grid", null)
         } ?: FrameOverlayView.Grid.OFF
-        ctl = mapOf("format" to R.id.ctlFormat, "grid" to R.id.ctlGrid, "lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
+        ctl = mapOf("format" to R.id.ctlFormat, "film" to R.id.ctlFilm, "grid" to R.id.ctlGrid, "lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
             "shutter" to R.id.ctlShutter, "ev" to R.id.ctlEv, "flash" to R.id.ctlFlash)
             .mapValues { findViewById(it.value) }
         settings = CaptureSettings.load(this)
@@ -186,7 +193,11 @@ class MainActivity : AppCompatActivity() {
     private fun sanitize(s: CaptureSettings): CaptureSettings {
         val cam = camera ?: return s
         val manual = cam.supportsManualSensor
-        return s.copy(
+        // A loaded film fixes the ISO at its box speed (or the nearest the sensor can do).
+        val film = filmStock(s)
+        if (film != null && manual) return sanitize(s.copy(film = null)).copy(film = film.id, isoManual = true,
+            iso = nearest(isoSteps, film.iso))
+        return s.copy(film = film?.id,
             focusManual = s.focusManual && cam.minFocusDiopters > 0f,
             focusDiopters = s.focusDiopters.coerceIn(0f, cam.minFocusDiopters),
             awbMode = if (awbPresets.any { it.first == s.awbMode }) s.awbMode else android.hardware.camera2.CameraMetadata.CONTROL_AWB_MODE_AUTO,
@@ -213,6 +224,9 @@ class MainActivity : AppCompatActivity() {
             if (cam == null || !cam.hasFlash) { note("This camera has no flash."); return }
             change(settings.copy(flash = !settings.flash)); return
         }
+        if (name == "iso" && settings.film != null) {
+            note("ISO is set by the film (${filmStock(settings)?.let { Lab.shortName(it.name) }}). Unload it to change the ISO."); return
+        }
         if ((name == "iso" || name == "shutter") && cam?.supportsManualSensor == false) {
             note("This camera has no manual exposure."); return
         }
@@ -235,6 +249,14 @@ class MainActivity : AppCompatActivity() {
             overlay.grid = g
             getSharedPreferences("camera", MODE_PRIVATE).edit().putString("grid", g.name).apply()
             refreshControls(); return
+        }
+        if (open == "film") {
+            val f = if (p == 0) null else films.getOrNull(p - 1)
+            if (f?.id == s.film) return
+            // Loading fixes the ISO; unloading gives it back to auto.
+            change(if (f == null) s.copy(film = null, isoManual = false) else sanitize(s.copy(film = f.id)))
+            if (f != null && camera?.supportsManualSensor == false) note("This camera can't fix the ISO; it stays on auto.")
+            return
         }
         if (open == "lens") {
             val l = lenses.getOrNull(p) ?: return
@@ -299,6 +321,9 @@ class MainActivity : AppCompatActivity() {
         when (o) {
             "format" -> dial.setScale(FilmFormat.ALL.size, 56f, { FilmFormat.ALL[it].label }, { true },
                 { FilmFormat.ALL[it].readout })
+            "film" -> dial.setScale(films.size + 1, 96f,
+                { if (it == 0) "None" else Lab.shortName(films[it - 1].name) }, { true },
+                { if (it == 0) "No film · choose the stock when developing" else "${films[it - 1].name} · ISO ${films[it - 1].iso}" })
             "grid" -> dial.setScale(FrameOverlayView.Grid.entries.size, 72f, { FrameOverlayView.Grid.entries[it].label },
                 { true }, { FrameOverlayView.Grid.entries[it].label })
             "lens" -> dial.setScale(lenses.size, 64f, { lenses[it].label }, { !lenses[it].crop }, { lenses[it].readout })
@@ -334,6 +359,7 @@ class MainActivity : AppCompatActivity() {
         dial.setValue(when (o) {
             "lens" -> lenses.indexOf(lens).coerceAtLeast(0)
             "format" -> FilmFormat.ALL.indexOf(FilmFormat.of(s.format))
+            "film" -> 1 + films.indexOfFirst { it.id == s.film }   // -1 (none) -> 0
             "grid" -> overlay.grid.ordinal
             "focus" -> if (s.focusManual) 1 + focusIndex(s.focusDiopters) else 0
             "wb" -> 1 + awbPresets.indexOfFirst { it.first == s.awbMode }   // -1 (auto) -> 0
@@ -353,6 +379,8 @@ class MainActivity : AppCompatActivity() {
         val fmt = FilmFormat.of(s.format)
         overlay.format = fmt
         setCtl("format", "Format", fmt.label, !fmt.native)
+        val film = filmStock(s)
+        setCtl("film", "Film", film?.let { Lab.shortName(it.name) } ?: "None", film != null)
         setCtl("grid", "Grid", overlay.grid.label, overlay.grid != FrameOverlayView.Grid.OFF)
         lens.let { l -> setCtl("lens", "Lens", if (l == null) "—" else if (l.front) "Front" else "${l.equivMm}mm",
             l != null && l !== Lens.default(lenses)) }
@@ -425,13 +453,22 @@ class MainActivity : AppCompatActivity() {
         val flash = if (s.flash) "  ⚡" else ""
         if (s.autoExposure) {
             val iso = cam.liveIso; val ns = cam.liveExposureNs
-            meter.text = if (iso != null && ns != null) "ISO $iso  ${CaptureSettings.shutterText(ns)}$flash" else "Metering…"
+            meter.text = if (iso != null && ns != null) meterText(iso, ns, flash) else "Metering…"
             meterScale.ev = s.ev
             return
         }
         val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
-        meter.text = "ISO ${p.first}  ${CaptureSettings.shutterText(p.second!!)}$flash"
+        meter.text = meterText(p.first!!, p.second!!, flash)
         meterScale.ev = p.third
+    }
+
+    /** "ISO 400  1/60", with a shutter time too long to hand-hold in red. */
+    private fun meterText(iso: Int, ns: Long, flash: String): CharSequence = SpannableStringBuilder().apply {
+        append("ISO $iso  ")
+        val st = length
+        append(CaptureSettings.shutterText(ns))
+        if (ns > SLOW_NS) setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        append(flash)
     }
 
     /** Darkroom count and the last-shot thumbnail, from the negative store (read on Lab.io). */
@@ -456,6 +493,7 @@ class MainActivity : AppCompatActivity() {
             else (cam.sensorOrientation + deviceDeg) % 360
         val id = Negatives.newId()
         val format = settings.format
+        val film = settings.film
         // The thumbnail shows the frame the format will develop.
         val thumb: Bitmap? = viewfinder.getBitmap(240, 320)?.let { b ->
             val r = overlay.frameRect(b.width.toFloat(), b.height.toFloat())
@@ -466,10 +504,10 @@ class MainActivity : AppCompatActivity() {
         // a quick blink of the viewfinder says the shot was taken
         viewfinder.animate().alpha(0.2f).setDuration(60).withEndAction { viewfinder.animate().alpha(1f).setDuration(220).start() }.start()
         // Only long exposures say anything while the shutter is open.
-        if (settings.shutterManual && settings.shutterNs >= 500_000_000L) note("Exposing…", sticky = true)
+        if ((planned()?.second ?: 0L) >= 500_000_000L) note("Exposing…", sticky = true)
         cam.capture { image, captureResult, shot ->
             try {
-                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv, format)
+                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv, format, film)
                 val dngError = try { Saver.saveDng(this, cam.chars, captureResult, image, rotation, id); null }
                     catch (e: Exception) { e.message ?: e.toString() }
                 image.close()
@@ -491,5 +529,10 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { note("Error: ${e.message}", error = true); shooting = false; shutter.isEnabled = true }
             }
         }
+    }
+
+    companion object {
+        /** Slower than 1/30 s: hard to hand-hold, shown in red. */
+        private const val SLOW_NS = 34_000_000L
     }
 }
