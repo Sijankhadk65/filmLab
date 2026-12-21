@@ -73,6 +73,17 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   control is locked. The negative records `film`; `DevelopActivity` fixes the stock dial on it.
   "None" (and negatives without `film`) keep the free stock choice. Long times are used as
   metered (no cap); the meter shows times slower than 1/30 s (`SLOW_NS`) in red.
+- **Owner decision (2026-12-21): a loaded film never clips the sensor, and an automatic ND holds
+  it at the meter when the shutter runs out.** Amends 2026-12-19: the ISO shown and metered is
+  still the film's, but `Plan.sensorIso` (what the capture uses) drops below it by the shot's
+  offset over auto, so the RAW gets no more than auto (down to the sensor's minimum ISO). The
+  develop meters the RAW itself and applies `captureEv`, so this changes only noise and
+  clipping. With the shutter on auto at its fastest speed (`fastestShutterNs`) and the meter
+  still over, `Plan.ndEv` takes the excess off the film: `offsetEv`/`captureEv` become the
+  metered `ev`, and the meter line shows "ND 1⅓" (1/3 stops). Manual shutter: no ND, the film
+  gets what was set, the sensor is still protected. Flash shots are unchanged (sensor at the
+  film's ISO). Found in a sunny test: CineStill 800T at ISO 800 shot at 1/8085 s, +0.8 to
+  +1.6 EV over, sky clipped in the RAW, halation over the whole frame.
 - **Owner decision (2026-12-21): reciprocity failure, only for shots taken with the film loaded.**
   `"reciprocity": {"tc_s", "p"}` per stock (owner-approved values, sources in `_doc`;
   E100 and the colour negatives are estimates): Schwarzschild, loss `(1−p)·log2(t/tc_s)` stops

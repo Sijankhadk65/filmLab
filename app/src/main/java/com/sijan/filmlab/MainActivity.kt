@@ -458,20 +458,23 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
-        meter.text = meterText(p.iso!!, p.ns!!, flash, low = cam.meterSource == CameraController.MeterSource.LOW)
-        meterScale.ev = p.filmEv   // what the film gets, after reciprocity failure
+        meter.text = meterText(p.iso!!, p.ns!!, flash, low = cam.meterSource == CameraController.MeterSource.LOW, nd = p.ndEv)
+        meterScale.ev = p.filmEv   // what the film gets, after reciprocity failure and the ND
     }
 
     /**
-     * "ISO 400  1/60", with a shutter time too long to hand-hold in red. [low]: too dark for
+     * "ISO 400  1/60" (plus "ND 1⅓" when the automatic ND holds a film shot back), with a shutter time too long to hand-hold in red. [low]: too dark for
      * the meter, which then shows the time for the most light it can't rule out, plus "LO",
      * like a meter's needle stuck at the bottom of its scale: the scene needs at least that.
      */
-    private fun meterText(iso: Int, ns: Long, flash: String, low: Boolean = false): CharSequence = SpannableStringBuilder().apply {
+    private fun meterText(iso: Int, ns: Long, flash: String, low: Boolean = false, nd: Float = 0f): CharSequence = SpannableStringBuilder().apply {
         append("ISO $iso  ")
         val st = length
         append(CaptureSettings.shutterText(ns))
         if (ns > SLOW_NS) setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // The automatic ND filter, in 1/3 stops, like "ND 1⅓".
+        val thirds = (nd * 3).roundToInt()
+        if (thirds > 0) append("  ND ${if (thirds >= 3) "${thirds / 3}" else ""}${arrayOf("", "⅓", "⅔")[thirds % 3]}")
         if (low) {
             val lo = length
             append("  LO")
