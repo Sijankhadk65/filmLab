@@ -85,6 +85,13 @@ class CameraController(
     @Volatile var liveExposureNs: Long? = null; private set
     /** Where autofocus has the lens, in diopters. */
     @Volatile var liveFocusDiopters: Float? = null; private set
+    /**
+     * Where [meterRef] comes from: the viewfinder's auto exposure; a metering frame, when the
+     * scene is too dark for the viewfinder; or [MeterSource.LOW], too dark even for a metering
+     * frame at its longest, so [meterRef] is only an upper bound on the light.
+     */
+    enum class MeterSource { VIEWFINDER, FRAME, LOW }
+    @Volatile var meterSource = MeterSource.VIEWFINDER; private set
     /** Called on the camera thread with each new meter reference. */
     @Volatile var onMeter: ((Double) -> Unit)? = null
     private var precapture: (() -> Unit)? = null      // camera thread: runs when the AE precapture ends
@@ -123,23 +130,49 @@ class CameraController(
     }
 
     /**
-     * Exposure for a shot with [s]: null ISO/time means auto exposure. Throws if a manual mode
-     * needs the meter and no viewfinder frame has arrived yet.
+     * A shot's exposure: [iso] and [ns] (null in auto exposure), [offsetEv], the stops the
+     * sensor gets away from auto exposure (it becomes the negative's captureEv), and [filmEv],
+     * the stops the loaded film gets: [offsetEv] less its reciprocity failure at [ns]. Without
+     * a film, or within the film's reciprocity range, the two are equal.
      */
-    fun plan(s: CaptureSettings): Triple<Int?, Long?, Float> {
-        if (s.autoExposure) return Triple(null, null, (compIndex(s) * compStep).toFloat())
+    class Plan(val iso: Int?, val ns: Long?, val offsetEv: Float, val filmEv: Float)
+
+    /**
+     * Exposure for a shot with [s]. With a film loaded and the shutter on auto, the metered
+     * time is lengthened for the film's reciprocity failure, then snapped to the shutter
+     * scale; a manual time is used as set, and [Plan.filmEv] shows what the film loses.
+     * Throws if a manual mode needs the meter and no viewfinder frame has arrived yet.
+     */
+    fun plan(s: CaptureSettings): Plan {
+        if (s.autoExposure) return (compIndex(s) * compStep).toFloat().let { Plan(null, null, it, it) }
         val ref = meterRef ?: throw IllegalStateException("The meter has no reading yet")
         val target = ref * 2.0.pow(if (s.isoManual && s.shutterManual) 0.0 else s.ev.toDouble())
+        val rec = s.film?.let { id -> Lab.stocks.firstOrNull { it.id == id } }?.reciprocity
         val iso: Int; val ns: Long
         when {
             s.isoManual && s.shutterManual -> { iso = s.iso; ns = s.shutterNs }
-            s.isoManual -> { iso = s.iso; ns = (target / iso * 1e9).roundToLong() }
+            s.isoManual -> { iso = s.iso; ns = snapShutter((target / iso).let { rec?.corrected(it) ?: it }) }
             else -> { ns = s.shutterNs; iso = (target / (ns / 1e9)).roundToInt() }
         }
         val isoC = iso.coerceIn(isoRange.lower, isoRange.upper)
         val nsC = ns.coerceIn(exposureRange.lower, exposureRange.upper)
         val offset = CaptureSettings.log2(isoC * (nsC / 1e9) / ref)
-        return Triple(isoC, nsC, offset.toFloat())
+        val loss = rec?.lossEv(nsC / 1e9) ?: 0.0
+        return Plan(isoC, nsC, offset.toFloat(), (offset - loss).toFloat())
+    }
+
+    /**
+     * The metered time [sec] rounded, in stops, to the nearest speed on the 1/3-stop shutter
+     * scale ([CaptureSettings.SHUTTER_STEPS]) that this sensor can do, as a meter's needle is
+     * read against a shutter dial. The rounding (at most 1/6 stop) shows in [plan]'s offset,
+     * so the develop keeps the exposure actually taken.
+     */
+    private fun snapShutter(sec: Double): Long {
+        val r = exposureRange
+        val steps = CaptureSettings.SHUTTER_STEPS.map { (it * 1e9).toLong() }.filter { it in r.lower..r.upper }
+        if (steps.isEmpty() || sec <= 0) return (sec * 1e9).roundToLong()
+        val l = CaptureSettings.log2(sec * 1e9)
+        return steps.minBy { abs(CaptureSettings.log2(it.toDouble()) - l) }
     }
 
     /** Focus, white balance and AE compensation shared by the viewfinder and the shot. */
@@ -153,19 +186,27 @@ class CameraController(
     }
 
     private var meterAt = 0L          // camera thread: when meterRef was last read
+    private var meteringFrame = false // camera thread: a metering frame is exposing
+    private var meteringAt = 0L       // camera thread: when the last metering frame ended
+    private var meteringNs = 250_000_000L   // camera thread: the next metering frame's time
+    private var afterMetering: (() -> Unit)? = null   // camera thread: a shot waiting for it
     private var previewComp = 0       // camera thread: AE compensation the viewfinder runs with
     private var previewCompAt = 0L
 
     /**
      * AE compensation for the viewfinder, so it shows the shot's brightness: the EV
-     * compensation in auto exposure, otherwise the manual shot's offset from auto (clamped to
-     * the camera's compensation range; the meter scale shows the rest).
+     * compensation in auto exposure, otherwise the manual shot's offset from auto as the film
+     * sees it, after reciprocity failure. In manual it is never above 0: the Pixel applies
+     * positive compensation after the sensor (measured 2026-12-21: +3 EV moved the preview's
+     * ISO x time by +0.3 stop, -2 EV by -2.1), so frames brighter than auto would make the
+     * meter read the scene that much darker. A shot brighter than auto shows on the meter
+     * scale only, as does an offset past the camera's compensation range.
      */
     private fun viewfinderComp(s: CaptureSettings): Int {
         if (s.autoExposure) return compIndex(s)
-        val off = try { plan(s).third } catch (e: Exception) { return previewComp }
+        val off = try { plan(s).filmEv } catch (e: Exception) { return previewComp }
         val r = char(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return 0
-        return (off / compStep).roundToInt().coerceIn(r.lower, r.upper)
+        return (off / compStep).roundToInt().coerceIn(r.lower, 0)
     }
 
     /** Camera thread: in manual exposure, re-aim the viewfinder when the scene's light changes. */
@@ -177,6 +218,98 @@ class CameraController(
         if (abs(viewfinderComp(s) - previewComp) * compStep >= 0.3) startPreview()
     }
 
+    /**
+     * Whether the viewfinder's auto exposure has run out of sensor: the longest frame its
+     * frame-rate ranges allow, at the sensor's top analog ISO. Past that the Pixel adds gain
+     * after the sensor and keeps dim scenes dark on purpose, like night (measured 2026-12-21:
+     * a dark room converged at ISO 744, 1/15 s, 6.4x boost, with the preview nearly black), so
+     * its exposure is no longer a meter reading. [iso] is the sensor's own, without the boost.
+     */
+    private fun viewfinderAtLimit(iso: Int, ns: Long): Boolean {
+        val minFps = char(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.minOfOrNull { it.lower } ?: return false
+        if (minFps <= 0) return false
+        return ns >= 0.9 * 1e9 / minFps && iso >= 0.95 * maxAnalogIso
+    }
+
+    /** The highest ISO the sensor reaches with analog gain alone: metering frames use it. */
+    private val maxAnalogIso: Int get() =
+        (char(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY) ?: isoRange.upper).coerceIn(isoRange.lower, isoRange.upper)
+
+    /**
+     * Camera thread: when the scene is too dark for the viewfinder, meters it like a lab scanner
+     * would: a RAW frame at the sensor's top analog ISO and a known time, measured with the
+     * develop's own centre-weighted meter ([RawFrame.meterKey]). The light is then the ISO x
+     * seconds that would give that frame [METER_KEY], the key the Pixel's auto exposure gives a
+     * RAW frame (measured on the phone). The next frame's time aims at that key, up to
+     * [METER_MAX_NS]; one at most every [METER_EVERY_NS], so the viewfinder keeps running.
+     */
+    private fun meterWithFrame() {
+        if (meteringFrame || closed) return
+        if (System.nanoTime() - meteringAt < METER_EVERY_NS) return
+        val d = device ?: return; val ses = session ?: return; val raw = rawReader ?: return
+        synchronized(lock) { if (callback != null) return }   // a shot is on its way
+        val iso = maxAnalogIso
+        val ns = meteringNs.coerceIn(exposureRange.lower, minOf(exposureRange.upper, METER_MAX_NS))
+        val format = settings.format
+        meteringFrame = true
+        synchronized(lock) { callback = { img, res -> measure(img, res, iso, ns, format) } }
+        val req = newRequest(d, CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(raw.surface)
+            common(settings)
+            put(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            put(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            put(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
+            put(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(ns, 33_333_333L))
+            put(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+        }
+        try {
+            ses.capture(req.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                    synchronized(lock) { pendingResult = sensorResult(result); deliver() }
+                }
+                override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                    synchronized(lock) { callback = null }
+                    meteringDone()
+                }
+            }, handler)
+        } catch (e: Exception) {
+            synchronized(lock) { callback = null }
+            meteringDone()
+        }
+    }
+
+    /** Camera thread: reads a metering frame, then closes it. */
+    private fun measure(img: Image, res: CaptureResult, iso: Int, ns: Long, format: String) {
+        var again = false   // the frame couldn't be read: another one at once, at a better time
+        try {
+            if (closed) return
+            val key = RawFrame.from(img, res, chars, 0, format = format, copyData = false).meterKey()
+            val longest = minOf(exposureRange.upper, METER_MAX_NS)
+            when {
+                key > METER_CLIP_KEY -> { meteringNs = maxOf(ns / 8, exposureRange.lower); again = true }
+                key < METER_MIN_KEY && ns < longest -> { meteringNs = longest; again = true }
+                else -> {
+                    val ref = iso * (ns / 1e9) * METER_KEY / key.coerceAtLeast(1e-6)
+                    meterSource = if (key < METER_MIN_KEY) MeterSource.LOW else MeterSource.FRAME
+                    meterRef = ref; meterAt = System.nanoTime(); onMeter?.invoke(ref)
+                    meteringNs = (ns * METER_KEY / key.coerceAtLeast(1e-6)).toLong()
+                }
+            }
+        } catch (e: Exception) {
+            // a bad frame: the next one reads again
+        } finally {
+            img.close()
+            meteringAt = if (again) 0L else System.nanoTime()
+            meteringDone()
+        }
+    }
+
+    /** Camera thread: a metering frame is over; a shot that waited for it goes now. */
+    private fun meteringDone() {
+        meteringFrame = false
+        afterMetering?.let { afterMetering = null; it() }
+    }
+
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             val sr = sensorResult(result)
@@ -184,7 +317,15 @@ class CameraController(
             val ns = sr.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val comp = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0
             val ae = result.get(CaptureResult.CONTROL_AE_STATE)
-            if (iso != null && ns != null && ns > 0) {
+            // Past its analog ISO the Pixel's auto exposure adds gain after the sensor, up to 16x.
+            val boost = sr.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                ?: result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
+            if (iso != null && ns != null && ns > 0 && viewfinderAtLimit(iso, ns)) {
+                // Too dark for the viewfinder: its reading only bounds the light. Meter from
+                // RAW frames instead, when the meter is in use (ISO or shutter manual).
+                liveIso = iso; liveExposureNs = ns
+                if (!settings.autoExposure) meterWithFrame()
+            } else if (iso != null && ns != null && ns > 0) {
                 liveIso = iso; liveExposureNs = ns
                 liveFocusDiopters = sr.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: result.get(CaptureResult.LENS_FOCUS_DISTANCE)
                 // The meter reads only settled AE (or at least once a second): while AE is
@@ -192,9 +333,11 @@ class CameraController(
                 val now = System.nanoTime()
                 val settled = ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                     ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
-                if (meterRef == null || settled || now - meterAt > 1_000_000_000L) {
-                    val ref = iso * (ns / 1e9) / 2.0.pow(comp * compStep)
-                    meterRef = ref; meterAt = now; onMeter?.invoke(ref)
+                // Only frames at or below auto: positive compensation doesn't reach the sensor
+                // (see viewfinderComp), so their ISO x time says nothing about the light.
+                if (comp <= 0 && (meterRef == null || settled || now - meterAt > 1_000_000_000L)) {
+                    val ref = iso * (boost / 100.0) * (ns / 1e9) / 2.0.pow(comp * compStep)
+                    meterRef = ref; meterAt = now; meterSource = MeterSource.VIEWFINDER; onMeter?.invoke(ref)
                     if (settled) followExposure()
                 }
             }
@@ -327,12 +470,13 @@ class CameraController(
             val flash = s.flash && hasFlash
             fun go() {
                 if (closed) return
-                val shotIso = planned.first; val shotNs = planned.second
+                if (meteringFrame) { afterMetering = { go() }; return }   // the sensor is busy metering
+                val shotIso = planned.iso; val shotNs = planned.ns
                 synchronized(lock) {
                     callback = { img, res ->
                         val iso = res.get(CaptureResult.SENSOR_SENSITIVITY) ?: shotIso ?: 0
                         val ns = res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: shotNs ?: 0L
-                        cb(img, res, Shot(iso, ns, planned.third, flash))
+                        cb(img, res, Shot(iso, ns, planned.offsetEv, flash))
                     }
                 }
                 try { submitCapture(d, ses, raw, s, planned, flash) } catch (e: Exception) {
@@ -357,12 +501,12 @@ class CameraController(
 
     private fun submitCapture(
         d: CameraDevice, s: CameraCaptureSession, raw: ImageReader,
-        cs: CaptureSettings, planned: Triple<Int?, Long?, Float>, flash: Boolean,
+        cs: CaptureSettings, planned: Plan, flash: Boolean,
     ) {
         val req = newRequest(d, CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(raw.surface)
             common(cs)
-            val iso = planned.first; val ns = planned.second
+            val iso = planned.iso; val ns = planned.ns
             if (iso == null || ns == null) {
                 put(CaptureRequest.CONTROL_AE_MODE,
                     if (flash) CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH else CaptureRequest.CONTROL_AE_MODE_ON)
@@ -422,6 +566,25 @@ class CameraController(
         handler.post { quitWhenClosed = true; afterShutdown = then; maybeQuit() }
         // A device that dies without an onClosed must not keep the next camera from opening.
         handler.postDelayed({ if (deviceAlive) { deviceAlive = false; maybeQuit() } }, 3000)
+    }
+
+    companion object {
+        /**
+         * The centre-weighted key ([RawFrame.meterKey]) of a RAW frame shot at the Pixel's own
+         * auto exposure: metering frames scale to it so they agree with the viewfinder meter.
+         * Measured 2026-12-21 on the Pixel 7 Pro main lens: two shots at the meter's 0 EV of an
+         * evenly lit monitor filling the frame (ISO 400, 1/200, viewfinder at ISO ~60 with no
+         * boost, 135 crop) had keys 0.0621 and 0.0632. Calibrate where the viewfinder isn't
+         * boosting: a dim room (ISO 744, 1/15, 1.3x boost) gave 0.085.
+         */
+        const val METER_KEY = 0.063
+        /** Below this key a metering frame is mostly noise: read a longer one, or report LOW. */
+        const val METER_MIN_KEY = 0.006
+        /** Above this key a metering frame may clip: read a shorter one. */
+        const val METER_CLIP_KEY = 0.5
+        /** Longest metering frame: the viewfinder stalls while it exposes. */
+        const val METER_MAX_NS = 2_000_000_000L
+        const val METER_EVERY_NS = 1_500_000_000L
     }
 
     private fun maybeQuit() {

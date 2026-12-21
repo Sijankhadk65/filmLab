@@ -70,10 +70,25 @@ uses them, and the meter shows any time slower than 1/30 s in red. If a stock's 
 outside what the lens's sensor can do, the sensor uses the nearest ISO it has; the exposure
 is still metered for it.
 
+The metered time is read off the shutter dial: it snaps to the nearest 1/3-stop speed.
+A loaded film also has **reciprocity failure** (`reciprocity` in `stocks.json`, fitted to
+the makers' datasheets: Schwarzschild's law past a threshold time). On long exposures the
+film loses speed, so the meter lengthens the time to make up for it (Tri-X metered at 10 s
+shoots about 49 s, as Kodak's table says), and the develop takes the loss back off. A
+manual long time is used as set, and the meter's scale shows the film under by the loss;
+it develops that way too. Shots without a loaded film have no reciprocity failure.
+
 With ISO or shutter manual, the shot's settings are computed from the viewfinder's auto
 exposure. The meter line shows what the shot will use and how many stops that is from auto,
 and the negative records it as `captureEv`. White balance needs nothing extra: the RAW
 pipeline already uses the shot's own white-balance gains.
+
+The viewfinder is only a meter while the sensor can follow the scene. In the dark the Pixel's
+auto exposure stops at the sensor's top analog ISO and 1/15 s, then adds gain after the sensor
+and keeps the scene dark on purpose, like night. From there the meter reads hidden RAW
+**metering frames** instead (at most one every 1.5 s, up to 2 s long), measured with the
+develop's own centre-weighted meter. So in a dark room it asks for seconds, not 1/15. If even
+a 2 s frame is too dark to read, the meter line shows **LO**: the scene needs at least that time.
 
 ## Stocks (`app/src/main/assets/stocks.json`)
 

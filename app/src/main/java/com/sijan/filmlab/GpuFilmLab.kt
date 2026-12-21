@@ -126,7 +126,7 @@ class GpuFilmLab(private val ctx: Context) {
         // Only the format's crop is developed, as that much film.
         val (cropX, cropY, w, h) = f.crop
         val umPerPx = FilmFormat.of(f.format).umPerPx(w, h)
-        val expScale = f.meterScale(ev + f.captureEv)
+        val expScale = f.meterScale(ev + f.captureEv - f.reciprocityLossEv(stock))
         val textures = ArrayList<Int>()
         fun keep(t: Int) = t.also { textures.add(it) }
 

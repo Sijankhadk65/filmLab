@@ -73,6 +73,32 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   control is locked. The negative records `film`; `DevelopActivity` fixes the stock dial on it.
   "None" (and negatives without `film`) keep the free stock choice. Long times are used as
   metered (no cap); the meter shows times slower than 1/30 s (`SLOW_NS`) in red.
+- **Owner decision (2026-12-21): reciprocity failure, only for shots taken with the film loaded.**
+  `"reciprocity": {"tc_s", "p"}` per stock (owner-approved values, sources in `_doc`;
+  E100 and the colour negatives are estimates): Schwarzschild, loss `(1−p)·log2(t/tc_s)` stops
+  past `tc_s` (`Reciprocity` in `FilmStock.kt`). `CameraController.plan()` returns a `Plan`:
+  with a film loaded and the shutter on auto, the metered time becomes `tc_s·(t/tc_s)^(1/p)`,
+  then snaps to `SHUTTER_STEPS` (any ISO-priority time snaps). `offsetEv` is the sensor's
+  offset (the negative's `captureEv`); `filmEv` is that less the loss, and is what the meter
+  scale and viewfinder show. The negative stores `exposureNs`; the develop meters with
+  `ev + captureEv − RawFrame.reciprocityLossEv(stock)`, which is 0 unless `film == stock.id`
+  and the time is known. `filmsim.py --exposure-time SEC` does the same (a DNG doesn't
+  record the loaded film). Colour shifts and development changes are not modelled.
+- **Owner decision (2026-12-21): the meter counts the post-RAW boost and meters dark scenes
+  from RAW frames.** Measured on the phone: the Pixel's AE applies positive EV compensation
+  and, past the sensor's top analog ISO (744 on the main lens) at its longest preview frame
+  (1/15 s, the AE fps ranges are 15–30), gain *after* the sensor (`postRawSensitivityBoost`,
+  up to 16×), and keeps dim scenes deliberately dark (a dark room converged at ISO 744, 1/15,
+  6.4× boost, preview nearly black). So: in manual the viewfinder's compensation is clamped to
+  ≤ 0 and `meterRef` is read only from frames with compensation ≤ 0; the boost is counted in
+  `meterRef`; and at the analog limit (`viewfinderAtLimit`) the meter takes hidden RAW
+  metering frames (`meterWithFrame`/`measure`: ISO 744, time adapted up to 2 s, one per
+  1.5 s, measured with `RawFrame.meterKey`, the develop's meter). `METER_KEY = 0.063` is the
+  key of a RAW frame at the meter's 0 EV, measured on an evenly lit, unboosted scene;
+  calibrate where the viewfinder isn't boosting. Too dark even at 2 s: `MeterSource.LOW`, and
+  the meter line shows "LO". A shot waits for a metering frame in flight (`afterMetering`).
+  Dark-room test: frames read steadily (±0.1 stop); CineStill metered 6.7 s, wanted ~12 s,
+  shot 8 s (the main lens's limit, 8.3 s), film −0.43 EV as the meter scale showed.
 - Format baseline (2026-12-17, Pixel 7 Pro): 6×6, Cine 800T spectral, indoor: 107 s,
   45.3 billion grains, 3072×3072. No GL errors.
 

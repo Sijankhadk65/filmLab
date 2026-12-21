@@ -4,6 +4,7 @@
     python filmsim.py PXL_123.dng --stock portra400_spectral --ev 0 -o out.jpg
     python filmsim.py photo.jpg --stock trix400          # sRGB input also works
     python filmsim.py PXL_123.dng --format 66            # 6x6: square crop, 56 mm of film
+    python filmsim.py PXL_123.dng --stock trix400 --exposure-time 8   # shot at 8 s with the film loaded
 
 Pipeline (identical to the phone):
   RAW -> linear scene RGB -> meter -> halation -> emulsion layer exposure
@@ -111,6 +112,15 @@ def read_linear(path):
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32)
     img /= 65535.0 if img.max() > 255 else 255.0
     return np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def reciprocity_loss_ev(stock, sec):
+    """Stops the film loses to reciprocity failure at an exposure of sec seconds (Schwarzschild;
+    "reciprocity" in stocks.json), as FilmStock.kt's Reciprocity.lossEv."""
+    r = stock.get("reciprocity")
+    if not r or sec is None or sec <= r["tc_s"]:
+        return 0.0
+    return (1.0 - r["p"]) * math.log2(sec / r["tc_s"])
 
 
 def meter(lin, ev):
@@ -245,6 +255,10 @@ def main():
     ap.add_argument("--grain", type=float, default=1.0, help="grain size multiplier")
     ap.add_argument("--format", choices=list(FORMATS),
                     help="film format: crop to its aspect and size the film by it, as the app does")
+    ap.add_argument("--exposure-time", type=float, metavar="SEC",
+                    help="the shot's exposure time, for a shot taken with --stock loaded as the film: "
+                         "develops it with the film's reciprocity failure, as the app does. "
+                         "Leave out for shots without a loaded film (no failure)")
     ap.add_argument("-o", "--output")
     a = ap.parse_args()
     stocks = {s["id"]: s for s in json.load(open(STOCKS))["stocks"]}
@@ -259,7 +273,12 @@ def main():
         lin = np.ascontiguousarray(lin[y:y + ch, x:x + cw])
         um = format_um_per_px(cw, ch, a.format)
         print(f"{FORMATS[a.format][0]}: {cw}x{ch} px, {um:.2f} um/px")
-    img, _ = develop(lin, stocks[a.stock], a.ev, a.seed, frame_px=a.frame_px, grain_scale=a.grain, um_per_px=um)
+    ev = a.ev
+    loss = reciprocity_loss_ev(stocks[a.stock], a.exposure_time)
+    if loss > 0:
+        print(f"reciprocity failure at {a.exposure_time:g} s: -{loss:.2f} EV")
+        ev -= loss
+    img, _ = develop(lin, stocks[a.stock], ev, a.seed, frame_px=a.frame_px, grain_scale=a.grain, um_per_px=um)
     out = a.output or os.path.splitext(a.input)[0] + f"_{a.stock}.jpg"
     cv2.imwrite(out, cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
     print("saved", out)

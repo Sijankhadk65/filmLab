@@ -1,57 +1,66 @@
 {
-  "_doc": "Physical film-stock models. All sizes are in micrometres on a 36 mm wide frame, so the look is resolution independent. sens = 3x3 spectral sensitivity of the emulsion layers (rows: red-, green-, blue-sensitive layer; cols: linear sRGB R,G,B). neg_* = negative characteristic (H&D) curve per layer: max developed density and mid-tone gamma. rms_granularity = published diffuse RMS granularity (x1000, 48 um aperture, D=1); the mean grain radius is solved from it with the Boolean-model variance formula, so each stock's grain matches the real film's measured granularity. layer_grain = per-layer radius multiplier. grain_spread = log-normal size spread. optics_um = enlarger/scanner lens blur (sigma). print_* = paper/print stock curve. tint = colour balance of the print in stops (R,G,B). halation = light bouncing back from the film base into the red layer. iso = box speed (ISO): the camera meters for it when the film is loaded; the model does not use it. spectral = path (under assets/) of measured film + print-paper data baked by desktop/make_spectral.py; such a stock leaves out sens, neg_*, fog, print_*, tint and saturation, which the measured data replaces.",
+  "_doc": "Physical film-stock models. All sizes are in micrometres on a 36 mm wide frame, so the look is resolution independent. sens = 3x3 spectral sensitivity of the emulsion layers (rows: red-, green-, blue-sensitive layer; cols: linear sRGB R,G,B). neg_* = negative characteristic (H&D) curve per layer: max developed density and mid-tone gamma. rms_granularity = published diffuse RMS granularity (x1000, 48 um aperture, D=1); the mean grain radius is solved from it with the Boolean-model variance formula, so each stock's grain matches the real film's measured granularity. layer_grain = per-layer radius multiplier. grain_spread = log-normal size spread. optics_um = enlarger/scanner lens blur (sigma). print_* = paper/print stock curve. tint = colour balance of the print in stops (R,G,B). halation = light bouncing back from the film base into the red layer. iso = box speed (ISO): the camera meters for it when the film is loaded; the model does not use it. spectral = path (under assets/) of measured film + print-paper data baked by desktop/make_spectral.py; such a stock leaves out sens, neg_*, fog, print_*, tint and saturation, which the measured data replaces. reciprocity = long-exposure reciprocity failure (Schwarzschild): beyond tc_s seconds the film responds to tc_s*(t/tc_s)^p of an exposure of t seconds, i.e. it loses (1-p)*log2(t/tc_s) stops; the meter of a loaded film lengthens the time to tc_s*(t/tc_s)^(1/p), and the develop applies the loss only to shots taken with that film loaded. Fitted to: Kodak E-31 table 1 (Tri-X), F-4016 2016 (T-Max 100), F-4043 (T-Max 400), Ilford Ta=Tm^1.33 beyond 1 s (Delta 3200), Fujifilm AF3-960E (Velvia RVP; the corrections include its CC filter factors), Kodak E-4000 (E100: none up to 10 s; p=0.95 is an estimate from Reeves' astro measurements, Kodak publishes no exposure data beyond 10 s). Colour negatives and Cine 800T: Kodak gives none up to 1 s and no data beyond; p=0.77 (time^1.3) is an estimate. Colour shifts and development changes are not modelled. A stock without it has no reciprocity failure.",
   "frame_width_um": 36000,
   "stocks": [
     {
       "id": "portra400_spectral", "name": "Colour Neg 400 (Portra, spectral)", "type": "color", "iso": 400,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_portra_400.json",
       "rms_granularity": 11, "layer_grain": [1.0, 0.95, 1.25], "grain_spread": 0.45, "optics_um": 4.5,
       "halation": {"strength": 0.06, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 0.35, 0.15]}
     },
     {
       "id": "portra160_spectral", "name": "Colour Neg 160 (Portra, spectral)", "type": "color", "iso": 160,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_portra_160.json",
       "rms_granularity": 9, "layer_grain": [1.0, 0.95, 1.2], "grain_spread": 0.42, "optics_um": 4.0,
       "halation": {"strength": 0.05, "radius_um": 170, "threshold": 2.1, "tint": [1.0, 0.35, 0.15]}
     },
     {
       "id": "portra800_spectral", "name": "Colour Neg 800 (Portra, spectral)", "type": "color", "iso": 800,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_portra_800.json",
       "rms_granularity": 15, "layer_grain": [1.0, 0.95, 1.3], "grain_spread": 0.5, "optics_um": 5.0,
       "halation": {"strength": 0.08, "radius_um": 200, "threshold": 1.9, "tint": [1.0, 0.35, 0.15]}
     },
     {
       "id": "gold200_spectral", "name": "Colour Neg 200 (Gold, spectral)", "type": "color", "iso": 200,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_gold_200.json",
       "rms_granularity": 12, "layer_grain": [1.0, 0.95, 1.25], "grain_spread": 0.48, "optics_um": 5.0,
       "halation": {"strength": 0.06, "radius_um": 180, "threshold": 2.0, "tint": [1.0, 0.35, 0.12]}
     },
     {
       "id": "ultramax400_spectral", "name": "Colour Neg 400 (UltraMax, spectral)", "type": "color", "iso": 400,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_ultramax_400.json",
       "rms_granularity": 14, "layer_grain": [1.0, 0.95, 1.3], "grain_spread": 0.5, "optics_um": 5.0,
       "halation": {"strength": 0.07, "radius_um": 190, "threshold": 1.9, "tint": [1.0, 0.35, 0.12]}
     },
     {
       "id": "ektar100_spectral", "name": "Colour Neg 100 (Ektar, spectral)", "type": "color", "iso": 100,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_ektar_100.json",
       "rms_granularity": 6, "layer_grain": [1.0, 0.95, 1.2], "grain_spread": 0.4, "optics_um": 3.5,
       "halation": {"strength": 0.04, "radius_um": 160, "threshold": 2.2, "tint": [1.0, 0.3, 0.1]}
     },
     {
       "id": "cine800t_spectral", "name": "Cine 800T (CineStill, spectral)", "type": "color", "iso": 800,
+      "reciprocity": {"tc_s": 1, "p": 0.77},
       "spectral": "spectral/kodak_vision3_500t.json",
       "rms_granularity": 14, "layer_grain": [1.0, 0.95, 1.3], "grain_spread": 0.50, "optics_um": 5.0,
       "halation": {"strength": 0.35, "radius_um": 260, "threshold": 1.2, "tint": [1.0, 0.18, 0.05]}
     },
     {
       "id": "e100_spectral", "name": "Slide 100 (Ektachrome, spectral)", "type": "color", "iso": 100,
+      "reciprocity": {"tc_s": 10, "p": 0.95},
       "spectral": "spectral/kodak_ektachrome_100.json",
       "rms_granularity": 8, "layer_grain": [1.0, 0.95, 1.15], "grain_spread": 0.40, "optics_um": 3.0,
       "halation": {"strength": 0.03, "radius_um": 150, "threshold": 2.5, "tint": [1.0, 0.3, 0.1]}
     },
     {
       "id": "slide50", "name": "Slide 50 (Velvia-style)", "type": "color", "iso": 50,
+      "reciprocity": {"tc_s": 1.5, "p": 0.78},
       "sens": [[1.08, -0.06, -0.02], [-0.04, 1.08, -0.04], [-0.02, -0.08, 1.10]],
       "neg_dmax": [1.5, 1.5, 1.5], "neg_gamma": [0.72, 0.72, 0.74], "fog": 0.04,
       "rms_granularity": 8, "layer_grain": [1.0, 0.95, 1.15], "grain_spread": 0.40, "optics_um": 3.0,
@@ -60,6 +69,7 @@
     },
     {
       "id": "tmax100", "name": "B&W 100 (T-Max-style)", "type": "bw", "iso": 100,
+      "reciprocity": {"tc_s": 0.4, "p": 0.89},
       "sens": [[0.30, 0.58, 0.12], [0.30, 0.58, 0.12], [0.30, 0.58, 0.12]],
       "neg_dmax": [1.65, 1.65, 1.65], "neg_gamma": [0.72, 0.72, 0.72], "fog": 0.05,
       "rms_granularity": 8, "layer_grain": [1, 1, 1], "grain_spread": 0.35, "optics_um": 3.5,
@@ -68,6 +78,7 @@
     },
     {
       "id": "tmax400", "name": "B&W 400 (T-Max-style)", "type": "bw", "iso": 400,
+      "reciprocity": {"tc_s": 4, "p": 0.75},
       "sens": [[0.31, 0.56, 0.13], [0.31, 0.56, 0.13], [0.31, 0.56, 0.13]],
       "neg_dmax": [1.6, 1.6, 1.6], "neg_gamma": [0.68, 0.68, 0.68], "fog": 0.07,
       "rms_granularity": 10, "layer_grain": [1, 1, 1], "grain_spread": 0.40, "optics_um": 4.0,
@@ -76,6 +87,7 @@
     },
     {
       "id": "trix400", "name": "B&W 400 (Tri-X-style)", "type": "bw", "iso": 400,
+      "reciprocity": {"tc_s": 0.17, "p": 0.72},
       "sens": [[0.30, 0.56, 0.14], [0.30, 0.56, 0.14], [0.30, 0.56, 0.14]],
       "neg_dmax": [1.6, 1.6, 1.6], "neg_gamma": [0.68, 0.68, 0.68], "fog": 0.08,
       "rms_granularity": 17, "layer_grain": [1, 1, 1], "grain_spread": 0.50, "optics_um": 4.5,
@@ -84,6 +96,7 @@
     },
     {
       "id": "delta3200", "name": "B&W 3200 (Delta-style)", "type": "bw", "iso": 3200,
+      "reciprocity": {"tc_s": 1, "p": 0.75},
       "sens": [[0.33, 0.52, 0.15], [0.33, 0.52, 0.15], [0.33, 0.52, 0.15]],
       "neg_dmax": [1.4, 1.4, 1.4], "neg_gamma": [0.55, 0.55, 0.55], "fog": 0.14,
       "rms_granularity": 30, "layer_grain": [1, 1, 1], "grain_spread": 0.55, "optics_um": 5.0,
