@@ -53,7 +53,15 @@ class RawFrame(
      * exposure. The develop adds
      * [captureEv] to [ev] so a deliberately under/over-exposed shot stays that way.
      */
-    fun meterScale(ev: Float): Float {
+    fun meterScale(ev: Float): Float =
+        (0.18 / maxOf(meterKey(), 1e-4) * 2.0.pow(ev.toDouble())).toFloat()
+
+    /**
+     * The centre-weighted log-average scene luminance of the crop, 0..1 of the sensor's range
+     * (white balanced, camera RGB through the CCM): what [meterScale] scales to 0.18. The
+     * camera's metering frames use it too ([CameraController]).
+     */
+    fun meterKey(): Double {
         val clip = minOf(gains[0], minOf(gains[1], gains[2]), gains[3])
         var sum = 0.0; var n = 0
         val (cx, cy, cw, ch) = crop
@@ -76,8 +84,7 @@ class RawFrame(
             }
             y += 16
         }
-        val key = exp(sum / maxOf(n, 1))
-        return (0.18 / maxOf(key, 1e-4) * 2.0.pow(ev.toDouble())).toFloat()
+        return exp(sum / maxOf(n, 1))
     }
 
     /**
@@ -92,11 +99,14 @@ class RawFrame(
 
     companion object {
         fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f,
-                 format: String = FilmFormat.SENSOR.id, film: String? = null, exposureNs: Long = 0L): RawFrame {
+                 format: String = FilmFormat.SENSOR.id, film: String? = null, exposureNs: Long = 0L,
+                 copyData: Boolean = true): RawFrame {
             val plane = image.planes[0]
             val src = plane.buffer.duplicate()
-            val data = ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
-            data.put(src); data.flip()
+            // copyData = false: the frame reads the Image's own buffer, and is only valid until
+            // the Image is closed (a metering frame, measured and dropped at once).
+            val data = if (copyData) ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
+                .also { it.put(src); it.flip() } else src.order(ByteOrder.LITTLE_ENDIAN)
 
             val cfa = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: 0
             val (sx, sy) = when (cfa) {

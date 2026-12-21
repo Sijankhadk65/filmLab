@@ -83,6 +83,13 @@ exposure. The meter line shows what the shot will use and how many stops that is
 and the negative records it as `captureEv`. White balance needs nothing extra: the RAW
 pipeline already uses the shot's own white-balance gains.
 
+The viewfinder is only a meter while the sensor can follow the scene. In the dark the Pixel's
+auto exposure stops at the sensor's top analog ISO and 1/15 s, then adds gain after the sensor
+and keeps the scene dark on purpose, like night. From there the meter reads hidden RAW
+**metering frames** instead (at most one every 1.5 s, up to 2 s long), measured with the
+develop's own centre-weighted meter. So in a dark room it asks for seconds, not 1/15. If even
+a 2 s frame is too dark to read, the meter line shows **LO**: the scene needs at least that time.
+
 ## Stocks (`app/src/main/assets/stocks.json`)
 
 | id | look | RMS granularity |

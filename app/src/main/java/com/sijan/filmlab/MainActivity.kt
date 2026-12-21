@@ -458,16 +458,25 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
-        meter.text = meterText(p.iso!!, p.ns!!, flash)
+        meter.text = meterText(p.iso!!, p.ns!!, flash, low = cam.meterSource == CameraController.MeterSource.LOW)
         meterScale.ev = p.filmEv   // what the film gets, after reciprocity failure
     }
 
-    /** "ISO 400  1/60", with a shutter time too long to hand-hold in red. */
-    private fun meterText(iso: Int, ns: Long, flash: String): CharSequence = SpannableStringBuilder().apply {
+    /**
+     * "ISO 400  1/60", with a shutter time too long to hand-hold in red. [low]: too dark for
+     * the meter, which then shows the time for the most light it can't rule out, plus "LO",
+     * like a meter's needle stuck at the bottom of its scale: the scene needs at least that.
+     */
+    private fun meterText(iso: Int, ns: Long, flash: String, low: Boolean = false): CharSequence = SpannableStringBuilder().apply {
         append("ISO $iso  ")
         val st = length
         append(CaptureSettings.shutterText(ns))
         if (ns > SLOW_NS) setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (low) {
+            val lo = length
+            append("  LO")
+            setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), lo, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         append(flash)
     }
 
