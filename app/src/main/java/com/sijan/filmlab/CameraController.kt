@@ -185,14 +185,17 @@ class CameraController(
     /**
      * AE compensation for the viewfinder, so it shows the shot's brightness: the EV
      * compensation in auto exposure, otherwise the manual shot's offset from auto as the film
-     * sees it, after reciprocity failure (clamped to
-     * the camera's compensation range; the meter scale shows the rest).
+     * sees it, after reciprocity failure. In manual it is never above 0: the Pixel applies
+     * positive compensation after the sensor (measured 2026-12-21: +3 EV moved the preview's
+     * ISO x time by +0.3 stop, -2 EV by -2.1), so frames brighter than auto would make the
+     * meter read the scene that much darker. A shot brighter than auto shows on the meter
+     * scale only, as does an offset past the camera's compensation range.
      */
     private fun viewfinderComp(s: CaptureSettings): Int {
         if (s.autoExposure) return compIndex(s)
         val off = try { plan(s).filmEv } catch (e: Exception) { return previewComp }
         val r = char(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return 0
-        return (off / compStep).roundToInt().coerceIn(r.lower, r.upper)
+        return (off / compStep).roundToInt().coerceIn(r.lower, 0)
     }
 
     /** Camera thread: in manual exposure, re-aim the viewfinder when the scene's light changes. */
@@ -219,7 +222,9 @@ class CameraController(
                 val now = System.nanoTime()
                 val settled = ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                     ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
-                if (meterRef == null || settled || now - meterAt > 1_000_000_000L) {
+                // Only frames at or below auto: positive compensation doesn't reach the sensor
+                // (see viewfinderComp), so their ISO x time says nothing about the light.
+                if (comp <= 0 && (meterRef == null || settled || now - meterAt > 1_000_000_000L)) {
                     val ref = iso * (ns / 1e9) / 2.0.pow(comp * compStep)
                     meterRef = ref; meterAt = now; onMeter?.invoke(ref)
                     if (settled) followExposure()
