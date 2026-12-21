@@ -161,8 +161,8 @@ deep shadows are slightly magenta. Not modelled: spektrafilm's newer spectral up
 To bake another stock, get spektrafilm and run:
 
 ```bash
-pip install numpy colour-science
-python desktop/make_spectral.py SPEKTRAFILM/src/spektrafilm/data kodak_portra_400 kodak_portra_endura \
+uv sync --project desktop     # once: desktop/.venv with numpy, opencv, rawpy, colour-science
+uv run --project desktop python desktop/make_spectral.py SPEKTRAFILM/src/spektrafilm/data kodak_portra_400 kodak_portra_endura \
     -o app/src/main/assets/spectral/kodak_portra_400.json
 ```
 
@@ -197,10 +197,10 @@ It's the same model, run on CPU in C with OpenMP, for camera raws (DNG, ARW, NEF
 RW2, read with rawpy/LibRaw) or any photo:
 
 ```bash
-pip install numpy opencv-python rawpy     # make_spectral.py also needs colour-science
-python desktop/filmsim.py PXL_20261216.dng --stock portra400_spectral --ev 0.3
-python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
-python desktop/filmsim.py PXL_20261216.dng --format 66   # 6x6: square crop, as 56 mm of film
+uv sync --project desktop     # once: desktop/.venv from desktop/pyproject.toml + uv.lock
+uv run --project desktop python desktop/filmsim.py PXL_20261216.dng --stock portra400_spectral --ev 0.3
+uv run --project desktop python desktop/filmsim.py photo.jpg --stock trix400 --grain 1.5
+uv run --project desktop python desktop/filmsim.py PXL_20261216.dng --format 66   # 6x6: square crop, as 56 mm of film
 ```
 
 `--format` takes the app's film formats (`sensor`, `135`, `half`, `645`, `66`, `67`, `69`,

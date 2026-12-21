@@ -1,0 +1,15 @@
+[project]
+name = "filmlab-desktop"
+version = "0.1.0"
+description = "FilmLab's film model on the CPU (filmsim.py) and the spectral asset baker (make_spectral.py)"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "opencv-python-headless",
+    "rawpy",
+    "colour-science",
+    "scipy",
+]
+
+[tool.uv]
+package = false
