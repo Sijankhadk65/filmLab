@@ -54,9 +54,13 @@ class CameraController(
     /** The sensor's characteristics: for a physical camera, its own (calibration, sizes, ranges). */
     val chars: CameraCharacteristics = lens.chars
     private val physicalId = lens.physicalId
-    /** Request keys the logical camera lets a physical camera have its own value for. */
+    /**
+     * Request keys the logical camera lets a physical camera have its own value for. Null when
+     * it allows none (Samsung): then the logical camera's values apply to the physical one.
+     */
     private val physicalKeys: Set<CaptureRequest.Key<*>> =
-        if (physicalId != null) lens.logical.availablePhysicalCameraRequestKeys.toSet() else emptySet()
+        if (physicalId != null) (lens.logical.availablePhysicalCameraRequestKeys as List<CaptureRequest.Key<*>>?)?.toSet().orEmpty()
+        else emptySet()
 
     /** A characteristic of the sensor, else of the logical camera it belongs to. */
     private fun <T> char(key: CameraCharacteristics.Key<T>): T? = chars.get(key) ?: lens.logical.get(key)
