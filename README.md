@@ -70,6 +70,14 @@ uses them, and the meter shows any time slower than 1/30 s in red. If a stock's 
 outside what the lens's sensor can do, the sensor uses the nearest ISO it has; the exposure
 is still metered for it.
 
+The metered time is read off the shutter dial: it snaps to the nearest 1/3-stop speed.
+A loaded film also has **reciprocity failure** (`reciprocity` in `stocks.json`, fitted to
+the makers' datasheets: Schwarzschild's law past a threshold time). On long exposures the
+film loses speed, so the meter lengthens the time to make up for it (Tri-X metered at 10 s
+shoots about 49 s, as Kodak's table says), and the develop takes the loss back off. A
+manual long time is used as set, and the meter's scale shows the film under by the loss;
+it develops that way too. Shots without a loaded film have no reciprocity failure.
+
 With ISO or shutter manual, the shot's settings are computed from the viewfinder's auto
 exposure. The meter line shows what the shot will use and how many stops that is from auto,
 and the negative records it as `captureEv`. White balance needs nothing extra: the RAW

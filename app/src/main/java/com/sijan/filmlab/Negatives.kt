@@ -96,6 +96,7 @@ class Negatives(ctx: Context) {
             put("captureEv", f.captureEv.toDouble())
             put("format", f.format)
             if (f.film != null) put("film", f.film)
+            if (f.exposureNs > 0) put("exposureNs", f.exposureNs)
             put("developed", JSONArray())
         }
         writeMeta(id, m)
@@ -119,6 +120,7 @@ class Negatives(ctx: Context) {
             m.optDouble("captureEv", 0.0).toFloat(),   // older negatives: auto exposure
             m.optString("format", FilmFormat.SENSOR.id),  // older negatives: the whole sensor
             m.optString("film").ifEmpty { null },          // no film loaded: any stock
+            m.optLong("exposureNs", 0L),                   // older negatives: unknown, no reciprocity failure
         )
     }
 

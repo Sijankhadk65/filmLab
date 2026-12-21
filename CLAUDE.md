@@ -73,6 +73,17 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   control is locked. The negative records `film`; `DevelopActivity` fixes the stock dial on it.
   "None" (and negatives without `film`) keep the free stock choice. Long times are used as
   metered (no cap); the meter shows times slower than 1/30 s (`SLOW_NS`) in red.
+- **Owner decision (2026-12-21): reciprocity failure, only for shots taken with the film loaded.**
+  `"reciprocity": {"tc_s", "p"}` per stock (owner-approved values, sources in `_doc`;
+  E100 and the colour negatives are estimates): Schwarzschild, loss `(1−p)·log2(t/tc_s)` stops
+  past `tc_s` (`Reciprocity` in `FilmStock.kt`). `CameraController.plan()` returns a `Plan`:
+  with a film loaded and the shutter on auto, the metered time becomes `tc_s·(t/tc_s)^(1/p)`,
+  then snaps to `SHUTTER_STEPS` (any ISO-priority time snaps). `offsetEv` is the sensor's
+  offset (the negative's `captureEv`); `filmEv` is that less the loss, and is what the meter
+  scale and viewfinder show. The negative stores `exposureNs`; the develop meters with
+  `ev + captureEv − RawFrame.reciprocityLossEv(stock)`, which is 0 unless `film == stock.id`
+  and the time is known. `filmsim.py --exposure-time SEC` does the same (a DNG doesn't
+  record the loaded film). Colour shifts and development changes are not modelled.
 - Format baseline (2026-12-17, Pixel 7 Pro): 6×6, Cine 800T spectral, indoor: 107 s,
   45.3 billion grains, 3072×3072. No GL errors.
 

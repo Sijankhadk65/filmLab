@@ -36,6 +36,8 @@ class RawFrame(
     val format: String = FilmFormat.SENSOR.id,
     /** Stock id of the film loaded when it was shot: it develops only as that stock. Null: any. */
     val film: String? = null,
+    /** Exposure time in ns, for the loaded film's reciprocity failure. 0: unknown (older negatives). */
+    val exposureNs: Long = 0L,
 ) {
     /** The part of the frame that is developed: x, y, width, height (see [FilmFormat.crop]). */
     val crop: IntArray get() = FilmFormat.of(format).crop(width, height)
@@ -78,9 +80,19 @@ class RawFrame(
         return (0.18 / maxOf(key, 1e-4) * 2.0.pow(ev.toDouble())).toFloat()
     }
 
+    /**
+     * Stops [stock] loses to reciprocity failure on this shot's exposure time. Only for a shot
+     * taken with that film loaded, whose meter lengthened the time to make up for it
+     * (owner decision 2026-12-21); otherwise, and when the time is unknown, 0.
+     */
+    fun reciprocityLossEv(stock: FilmStock): Float {
+        if (film != stock.id || exposureNs <= 0) return 0f
+        return stock.reciprocity?.lossEv(exposureNs / 1e9)?.toFloat() ?: 0f
+    }
+
     companion object {
         fun from(image: Image, result: CaptureResult, chars: CameraCharacteristics, rotation: Int, captureEv: Float = 0f,
-                 format: String = FilmFormat.SENSOR.id, film: String? = null): RawFrame {
+                 format: String = FilmFormat.SENSOR.id, film: String? = null, exposureNs: Long = 0L): RawFrame {
             val plane = image.planes[0]
             val src = plane.buffer.duplicate()
             val data = ByteBuffer.allocateDirect(src.remaining()).order(ByteOrder.LITTLE_ENDIAN)
@@ -120,7 +132,7 @@ class RawFrame(
 
             return RawFrame(
                 image.width, image.height, data, plane.rowStride, sx, sy, black, white, gains, ccm,
-                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format, film
+                shading, lsm?.columnCount ?: 0, lsm?.rowCount ?: 0, rotation, captureEv, format, film, exposureNs
             )
         }
     }

@@ -123,23 +123,35 @@ class CameraController(
     }
 
     /**
-     * Exposure for a shot with [s]: null ISO/time means auto exposure. Throws if a manual mode
-     * needs the meter and no viewfinder frame has arrived yet.
+     * A shot's exposure: [iso] and [ns] (null in auto exposure), [offsetEv], the stops the
+     * sensor gets away from auto exposure (it becomes the negative's captureEv), and [filmEv],
+     * the stops the loaded film gets: [offsetEv] less its reciprocity failure at [ns]. Without
+     * a film, or within the film's reciprocity range, the two are equal.
      */
-    fun plan(s: CaptureSettings): Triple<Int?, Long?, Float> {
-        if (s.autoExposure) return Triple(null, null, (compIndex(s) * compStep).toFloat())
+    class Plan(val iso: Int?, val ns: Long?, val offsetEv: Float, val filmEv: Float)
+
+    /**
+     * Exposure for a shot with [s]. With a film loaded and the shutter on auto, the metered
+     * time is lengthened for the film's reciprocity failure, then snapped to the shutter
+     * scale; a manual time is used as set, and [Plan.filmEv] shows what the film loses.
+     * Throws if a manual mode needs the meter and no viewfinder frame has arrived yet.
+     */
+    fun plan(s: CaptureSettings): Plan {
+        if (s.autoExposure) return (compIndex(s) * compStep).toFloat().let { Plan(null, null, it, it) }
         val ref = meterRef ?: throw IllegalStateException("The meter has no reading yet")
         val target = ref * 2.0.pow(if (s.isoManual && s.shutterManual) 0.0 else s.ev.toDouble())
+        val rec = s.film?.let { id -> Lab.stocks.firstOrNull { it.id == id } }?.reciprocity
         val iso: Int; val ns: Long
         when {
             s.isoManual && s.shutterManual -> { iso = s.iso; ns = s.shutterNs }
-            s.isoManual -> { iso = s.iso; ns = snapShutter(target / iso) }
+            s.isoManual -> { iso = s.iso; ns = snapShutter((target / iso).let { rec?.corrected(it) ?: it }) }
             else -> { ns = s.shutterNs; iso = (target / (ns / 1e9)).roundToInt() }
         }
         val isoC = iso.coerceIn(isoRange.lower, isoRange.upper)
         val nsC = ns.coerceIn(exposureRange.lower, exposureRange.upper)
         val offset = CaptureSettings.log2(isoC * (nsC / 1e9) / ref)
-        return Triple(isoC, nsC, offset.toFloat())
+        val loss = rec?.lossEv(nsC / 1e9) ?: 0.0
+        return Plan(isoC, nsC, offset.toFloat(), (offset - loss).toFloat())
     }
 
     /**
@@ -172,12 +184,13 @@ class CameraController(
 
     /**
      * AE compensation for the viewfinder, so it shows the shot's brightness: the EV
-     * compensation in auto exposure, otherwise the manual shot's offset from auto (clamped to
+     * compensation in auto exposure, otherwise the manual shot's offset from auto as the film
+     * sees it, after reciprocity failure (clamped to
      * the camera's compensation range; the meter scale shows the rest).
      */
     private fun viewfinderComp(s: CaptureSettings): Int {
         if (s.autoExposure) return compIndex(s)
-        val off = try { plan(s).third } catch (e: Exception) { return previewComp }
+        val off = try { plan(s).filmEv } catch (e: Exception) { return previewComp }
         val r = char(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return 0
         return (off / compStep).roundToInt().coerceIn(r.lower, r.upper)
     }
@@ -341,12 +354,12 @@ class CameraController(
             val flash = s.flash && hasFlash
             fun go() {
                 if (closed) return
-                val shotIso = planned.first; val shotNs = planned.second
+                val shotIso = planned.iso; val shotNs = planned.ns
                 synchronized(lock) {
                     callback = { img, res ->
                         val iso = res.get(CaptureResult.SENSOR_SENSITIVITY) ?: shotIso ?: 0
                         val ns = res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: shotNs ?: 0L
-                        cb(img, res, Shot(iso, ns, planned.third, flash))
+                        cb(img, res, Shot(iso, ns, planned.offsetEv, flash))
                     }
                 }
                 try { submitCapture(d, ses, raw, s, planned, flash) } catch (e: Exception) {
@@ -371,12 +384,12 @@ class CameraController(
 
     private fun submitCapture(
         d: CameraDevice, s: CameraCaptureSession, raw: ImageReader,
-        cs: CaptureSettings, planned: Triple<Int?, Long?, Float>, flash: Boolean,
+        cs: CaptureSettings, planned: Plan, flash: Boolean,
     ) {
         val req = newRequest(d, CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(raw.surface)
             common(cs)
-            val iso = planned.first; val ns = planned.second
+            val iso = planned.iso; val ns = planned.ns
             if (iso == null || ns == null) {
                 put(CaptureRequest.CONTROL_AE_MODE,
                     if (flash) CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH else CaptureRequest.CONTROL_AE_MODE_ON)

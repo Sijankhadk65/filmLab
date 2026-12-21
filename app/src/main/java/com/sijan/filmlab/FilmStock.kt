@@ -23,6 +23,10 @@ class FilmStock(o: JSONObject, val spectral: Spectral? = null) {
     val iso: Int = o.optInt("iso", 0)
     val bw: Boolean = o.getString("type") == "bw"
     val layers: Int = if (bw) 1 else 3
+    /** Long-exposure reciprocity failure, or null for none ("reciprocity" in stocks.json). */
+    val reciprocity: Reciprocity? = o.optJSONObject("reciprocity")?.let {
+        Reciprocity(it.getDouble("tc_s"), it.getDouble("p"))
+    }
 
     init { require(spectral == null || !bw) { "$id: spectral stocks are colour only" } }
 
@@ -120,4 +124,18 @@ class FilmStock(o: JSONObject, val spectral: Spectral? = null) {
             }
         }
     }
+}
+
+/**
+ * Schwarzschild reciprocity failure: beyond [tcS] seconds an exposure of t seconds acts on
+ * the film like tcS * (t / tcS)^p seconds at the same light (p < 1).
+ */
+class Reciprocity(val tcS: Double, val p: Double) {
+    init { require(tcS > 0 && p > 0 && p <= 1) { "reciprocity needs tc_s > 0 and 0 < p <= 1" } }
+
+    /** Stops of exposure the film loses at an exposure of [sec] seconds (0 up to [tcS]). */
+    fun lossEv(sec: Double): Double = if (sec <= tcS) 0.0 else (1 - p) * CaptureSettings.log2(sec / tcS)
+
+    /** The time that gives the film the exposure of [sec] seconds by the reciprocity law: the meter's correction. */
+    fun corrected(sec: Double): Double = if (sec <= tcS) sec else tcS * (sec / tcS).pow(1 / p)
 }

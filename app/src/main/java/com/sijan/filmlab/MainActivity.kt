@@ -307,8 +307,8 @@ class MainActivity : AppCompatActivity() {
         val cam = camera
         val v = when (o) {
             "focus" -> cam?.liveFocusDiopters?.let { focusText(it) }
-            "iso" -> (planned()?.first ?: cam?.liveIso)?.let { "ISO $it" }
-            "shutter" -> (planned()?.second ?: cam?.liveExposureNs)?.let { CaptureSettings.shutterText(it) }
+            "iso" -> (planned()?.iso ?: cam?.liveIso)?.let { "ISO $it" }
+            "shutter" -> (planned()?.ns ?: cam?.liveExposureNs)?.let { CaptureSettings.shutterText(it) }
             else -> null
         }
         return if (v == null) "Auto" else "Auto · $v"
@@ -371,7 +371,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** ISO and time the next shot will use, when ISO or shutter is manual. */
-    private fun planned(): Triple<Int?, Long?, Float>? =
+    private fun planned(): CameraController.Plan? =
         if (settings.autoExposure) null else camera?.let { runCatching { it.plan(settings) }.getOrNull() }
 
     private fun refreshControls() {
@@ -458,8 +458,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
-        meter.text = meterText(p.first!!, p.second!!, flash)
-        meterScale.ev = p.third
+        meter.text = meterText(p.iso!!, p.ns!!, flash)
+        meterScale.ev = p.filmEv   // what the film gets, after reciprocity failure
     }
 
     /** "ISO 400  1/60", with a shutter time too long to hand-hold in red. */
@@ -504,10 +504,10 @@ class MainActivity : AppCompatActivity() {
         // a quick blink of the viewfinder says the shot was taken
         viewfinder.animate().alpha(0.2f).setDuration(60).withEndAction { viewfinder.animate().alpha(1f).setDuration(220).start() }.start()
         // Only long exposures say anything while the shutter is open.
-        if ((planned()?.second ?: 0L) >= 500_000_000L) note("Exposing…", sticky = true)
+        if ((planned()?.ns ?: 0L) >= 500_000_000L) note("Exposing…", sticky = true)
         cam.capture { image, captureResult, shot ->
             try {
-                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv, format, film)
+                val frame = RawFrame.from(image, captureResult, cam.chars, rotation, shot.offsetEv, format, film, shot.exposureNs)
                 val dngError = try { Saver.saveDng(this, cam.chars, captureResult, image, rotation, id); null }
                     catch (e: Exception) { e.message ?: e.toString() }
                 image.close()
