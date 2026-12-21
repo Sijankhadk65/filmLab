@@ -140,7 +140,9 @@ class CameraController(
     /**
      * Exposure for a shot with [s]. With a film loaded and the shutter on auto, the metered
      * time is lengthened for the film's reciprocity failure, then snapped to the shutter
-     * scale; a manual time is used as set, and [Plan.filmEv] shows what the film loses.
+     * scale; a manual time is used as set, and [Plan.filmEv] shows what the film loses. With
+     * flash and the shutter on auto the time is the sync speed ([SYNC_S]) and the offsets are
+     * the background's: the flash is metered at the shot ([preflash]).
      * Throws if a manual mode needs the meter and no viewfinder frame has arrived yet.
      */
     fun plan(s: CaptureSettings): Plan {
@@ -151,6 +153,9 @@ class CameraController(
         val iso: Int; val ns: Long
         when {
             s.isoManual && s.shutterManual -> { iso = s.iso; ns = s.shutterNs }
+            // With flash, the shutter is the sync speed: the flash lights the subject, the
+            // scale shows the background (ambient) at that speed.
+            s.isoManual && s.flash && hasFlash -> { iso = s.iso; ns = snapShutter(SYNC_S) }
             s.isoManual -> { iso = s.iso; ns = snapShutter((target / iso).let { rec?.corrected(it) ?: it }) }
             else -> { ns = s.shutterNs; iso = (target / (ns / 1e9)).roundToInt() }
         }
@@ -229,6 +234,79 @@ class CameraController(
         val minFps = char(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.minOfOrNull { it.lower } ?: return false
         if (minFps <= 0) return false
         return ns >= 0.9 * 1e9 / minFps && iso >= 0.95 * maxAnalogIso
+    }
+
+    /**
+     * Flash power for a single flash, 1..[flashMaxLevel] (Android 15: FLASH_STRENGTH_LEVEL,
+     * looked up by name since the app compiles against SDK 34). Null: no power control, the
+     * flash fires at full power.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private val flashStrengthKey: CaptureRequest.Key<Int>? by lazy {
+        (lens.logical.availableCaptureRequestKeys + chars.availableCaptureRequestKeys)
+            .firstOrNull { it.name == "android.flash.strengthLevel" } as CaptureRequest.Key<Int>?
+    }
+    private val flashMaxLevel: Int? by lazy {
+        val k = (chars.keys + lens.logical.keys).firstOrNull { it.name == "android.flash.singleStrengthMaxLevel" }
+        (k?.let { chars.get(it) ?: lens.logical.get(it) } as? Int)?.takeIf { it > 1 && flashStrengthKey != null }
+    }
+
+    /**
+     * Camera thread: TTL-style flash metering for a manual-exposure shot at [iso] and [ns]. A
+     * pre-flash RAW frame at [level] gives the flash's own key (its key less the ambient key the
+     * meter expects at that exposure); the shot's level then brings the total to [METER_KEY]
+     * x 2^[ev]; the LED's light goes as level^[FLASH_GAMMA]. [then] gets the level,
+     * or null to fire at full power (no meter reading, no power control, or the frame failed).
+     */
+    private fun preflash(iso: Int, ns: Long, ev: Float, format: String, level: Int, tries: Int, then: (Int?) -> Unit) {
+        val max = flashMaxLevel; val key = flashStrengthKey
+        val d = device; val ses = session; val raw = rawReader
+        if (max == null || key == null || d == null || ses == null || raw == null || closed) return then(null)
+        meteringFrame = true
+        synchronized(lock) {
+            callback = { img, res ->
+                val k = try { RawFrame.from(img, res, chars, 0, format = format, copyData = false).meterKey() }
+                    catch (e: Exception) { null } finally { img.close() }
+                meteringFrame = false
+                val ref = meterRef
+                if (k == null || ref == null) then(null)
+                else if (k > METER_CLIP_KEY && tries > 1 && level > 1) {
+                    preflash(iso, ns, ev, format, maxOf(1, level / 8), tries - 1, then)   // too close: weaker
+                } else {
+                    val ambient = METER_KEY * iso * (ns / 1e9) / ref
+                    // the flash's key at full power
+                    val full = (k - ambient).coerceAtLeast(0.0) / (level.toDouble() / max).pow(FLASH_GAMMA)
+                    val target = METER_KEY * 2.0.pow(ev.toDouble())
+                    val need = ((target - ambient) / full.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+                    val lvl = if (full <= 1e-6) max
+                        else (max * need.pow(1 / FLASH_GAMMA)).roundToInt().coerceIn(1, max)
+                    then(lvl)
+                }
+            }
+        }
+        try {
+            ses.capture(newRequest(d, CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(raw.surface)
+                common(settings)
+                put(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                put(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                put(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
+                put(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(ns, 33_333_333L))
+                put(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+                put(key, level)
+            }.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                    synchronized(lock) { pendingResult = sensorResult(result); deliver() }
+                }
+                override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                    synchronized(lock) { callback = null }
+                    meteringFrame = false; then(null)
+                }
+            }, handler)
+        } catch (e: Exception) {
+            synchronized(lock) { callback = null }
+            meteringFrame = false; then(null)
+        }
     }
 
     /** The highest ISO the sensor reaches with analog gain alone: metering frames use it. */
@@ -468,21 +546,34 @@ class CameraController(
             val raw = rawReader ?: return@post onError("Camera not ready")
             val preview = previewSurface ?: return@post onError("Camera not ready")
             val flash = s.flash && hasFlash
-            fun go() {
+            val manualFlash = flash && !s.autoExposure && planned.iso != null && planned.ns != null
+            fun shoot(level: Int?) {
                 if (closed) return
-                if (meteringFrame) { afterMetering = { go() }; return }   // the sensor is busy metering
                 val shotIso = planned.iso; val shotNs = planned.ns
                 synchronized(lock) {
                     callback = { img, res ->
                         val iso = res.get(CaptureResult.SENSOR_SENSITIVITY) ?: shotIso ?: 0
                         val ns = res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: shotNs ?: 0L
-                        cb(img, res, Shot(iso, ns, planned.offsetEv, flash))
+                        // A manual flash shot's exposure is what its RAW got, flash included:
+                        // its key against the meter's 0 EV key.
+                        val off = if (!manualFlash) planned.offsetEv else try {
+                            val k = RawFrame.from(img, res, chars, 0, format = s.format, copyData = false).meterKey()
+                            CaptureSettings.log2(k.coerceAtLeast(1e-6) / METER_KEY).toFloat()
+                        } catch (e: Exception) { planned.offsetEv }
+                        cb(img, res, Shot(iso, ns, off, flash))
                     }
                 }
-                try { submitCapture(d, ses, raw, s, planned, flash) } catch (e: Exception) {
+                try { submitCapture(d, ses, raw, s, planned, flash, level) } catch (e: Exception) {
                     synchronized(lock) { callback = null }
                     onError("Capture failed: ${e.message}")
                 }
+            }
+            fun go() {
+                if (closed) return
+                if (meteringFrame) { afterMetering = { go() }; return }   // the sensor is busy metering
+                if (manualFlash) preflash(planned.iso!!, planned.ns!!, if (s.shutterManual && s.isoManual) 0f else s.ev,
+                    s.format, flashMaxLevel ?: 1, 2) { shoot(it) }
+                else shoot(null)
             }
             if (flash && s.autoExposure) {
                 // Pre-flash metering: trigger the AE precapture and shoot when it settles.
@@ -501,7 +592,7 @@ class CameraController(
 
     private fun submitCapture(
         d: CameraDevice, s: CameraCaptureSession, raw: ImageReader,
-        cs: CaptureSettings, planned: Plan, flash: Boolean,
+        cs: CaptureSettings, planned: Plan, flash: Boolean, flashLevel: Int? = null,
     ) {
         val req = newRequest(d, CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(raw.surface)
@@ -516,6 +607,8 @@ class CameraController(
                 put(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
                 put(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(ns, 33_333_333L))
                 put(CaptureRequest.FLASH_MODE, if (flash) CaptureRequest.FLASH_MODE_SINGLE else CaptureRequest.FLASH_MODE_OFF)
+                val k = flashStrengthKey
+                if (flash && flashLevel != null && k != null) put(k, flashLevel)
             }
             val lsm = char(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)
             if (lsm?.contains(CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON) == true)
@@ -585,6 +678,15 @@ class CameraController(
         /** Longest metering frame: the viewfinder stalls while it exposes. */
         const val METER_MAX_NS = 2_000_000_000L
         const val METER_EVERY_NS = 1_500_000_000L
+        /** Flash sync speed: a manual shot's time with flash and the shutter on auto. */
+        const val SYNC_S = 1 / 60.0
+        /**
+         * The Pixel LED's light goes as (level / max)^FLASH_GAMMA. Measured 2026-12-21 (Pixel 7
+         * Pro, ISO 800, 1/60, a subject at 1 m): levels 4, 10 and 25 of 51 gave 0.89, 0.87 and
+         * 0.83; with 0.86 they all land within 0.1 stop. The LED stays lit for the whole
+         * exposure: its light was proportional to the time from 1/250 to 1/15.
+         */
+        const val FLASH_GAMMA = 0.86
     }
 
     private fun maybeQuit() {

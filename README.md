@@ -59,7 +59,7 @@ exposure relative to auto.
 | ISO | from auto exposure | 1/3-stop ISO; the shutter follows (ISO priority) |
 | Shutter | from auto exposure | 1/3-stop speeds up to 30 s; the ISO follows (shutter priority) |
 | EV | exposure compensation ±3 in 1/3 stops; used unless ISO and shutter are both manual | |
-| Flash | off | on: pre-flash metering in auto exposure, a full flash in manual |
+| Flash | off | on: the Pixel's own pre-flash metering in auto exposure; in manual (a loaded film), sync at 1/60 and a TTL-style pre-flash that sets the flash power |
 
 **Film** (the pill beside the format, over the viewfinder) loads a stock, like setting a
 film camera's film-speed dial. The ISO is fixed at the stock's box speed (`iso` in
@@ -89,6 +89,15 @@ and keeps the scene dark on purpose, like night. From there the meter reads hidd
 **metering frames** instead (at most one every 1.5 s, up to 2 s long), measured with the
 develop's own centre-weighted meter. So in a dark room it asks for seconds, not 1/15. If even
 a 2 s frame is too dark to read, the meter line shows **LO**: the scene needs at least that time.
+
+**Flash in manual exposure** (a loaded film, or manual ISO) works like a film camera's TTL
+flash. With the shutter on auto the time is the sync speed, **1/60**, and the meter scale shows
+the background at that speed. Pressing the shutter fires a hidden pre-flash frame; the flash's
+own share of it sets the flash power (51 levels) for the shot to land on the meter's exposure
+plus any EV compensation. The negative records the exposure the shot really got, measured
+from its RAW, so a subject the flash can't reach develops underexposed. The Pixel's LED stays
+lit for the whole exposure (it isn't a pulse), so at 1/60 and ISO 800 full power reaches about
+1 m. A manual shutter time is used as set, to drag the shutter on purpose.
 
 ## Stocks (`app/src/main/assets/stocks.json`)
 

@@ -99,6 +99,18 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   the meter line shows "LO". A shot waits for a metering frame in flight (`afterMetering`).
   Dark-room test: frames read steadily (±0.1 stop); CineStill metered 6.7 s, wanted ~12 s,
   shot 8 s (the main lens's limit, 8.3 s), film −0.43 EV as the meter scale showed.
+- **Owner decision (2026-12-21): flash in manual exposure syncs at a fixed 1/60 with TTL-style
+  pre-flash metering.** `plan()`: ISO manual + flash + shutter auto → `SYNC_S` (1/60), offsets
+  are the background's. At the shutter, `preflash()` takes a RAW frame at the shot's ISO/time
+  with `FLASH_MODE_SINGLE` at full power, subtracts the ambient key the meter expects, and sets
+  the shot's flash level (`android.flash.strengthLevel`, Android 15, looked up by name since
+  compileSdk is 34; 51 levels on the Pixel 7 Pro) for `METER_KEY·2^ev`; clipping → one retry
+  at 1/8 power. Light ∝ (level/max)^`FLASH_GAMMA` (0.86, measured: levels 4/10/25 gave
+  0.89/0.87/0.83). A manual-flash shot's `captureEv` is measured from its own RAW
+  (`log2(meterKey/METER_KEY)`). Measured: the LED stays lit for the whole exposure (its light
+  ∝ time from 1/250 to 1/15), so 1/60 at ISO 800 full power reaches ~1 m; the owner chose the
+  fixed 1/60 over stretching the time toward 1/15. Tests: EV 0 → +0.01, −2 → −1.94, −1 → −0.96.
+  Auto exposure with flash is unchanged (the Pixel's AE precapture).
 - Format baseline (2026-12-17, Pixel 7 Pro): 6×6, Cine 800T spectral, indoor: 107 s,
   45.3 billion grains, 3072×3072. No GL errors.
 
