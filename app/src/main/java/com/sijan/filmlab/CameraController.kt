@@ -140,28 +140,34 @@ class CameraController(
      * a film, or within the film's reciprocity range, the two are equal.
      *
      * With a film loaded, [iso] is the film's speed and [sensorIso] what the sensor is set to:
-     * lower when the shot is over auto, so the RAW doesn't clip (the develop meters the RAW
-     * itself and applies [offsetEv], so a darker RAW develops the same). [ndEv] is the automatic
-     * ND filter: the stops a film shot is held back when even the fastest shutter is too slow
-     * for the film's speed, so the film gets the metered exposure, not more.
+     * lower when the sensor would get more than auto, so the RAW doesn't clip (the develop
+     * meters the RAW itself and applies [offsetEv], so a darker RAW develops the same). [ndEv]
+     * is the ND filter on the film ([CaptureSettings.ndStops]), already counted in [offsetEv].
+     * The ND is virtual: the sensor gets the unfiltered light, so past its lowest ISO it is
+     * over auto by [sensorOverEv] stops, and that much of the RAW's top end may clip.
      */
     class Plan(val iso: Int?, val ns: Long?, val offsetEv: Float, val filmEv: Float,
-               val sensorIso: Int? = iso, val ndEv: Float = 0f)
+               val sensorIso: Int? = iso, val ndEv: Float = 0f, val sensorOverEv: Float = 0f)
 
     /**
      * Exposure for a shot with [s]. With a film loaded and the shutter on auto, the metered
-     * time is lengthened for the film's reciprocity failure, then snapped to the shutter
-     * scale; a manual time is used as set, and [Plan.filmEv] shows what the film loses. With
-     * flash and the shutter on auto the time is the sync speed ([SYNC_S]) and the offsets are
-     * the background's: the flash is metered at the shot ([preflash]). With a film loaded (no
-     * flash), the sensor's ISO is lowered when the shot is over auto, and with the shutter on
-     * auto at its fastest speed the automatic ND holds the film at the metered exposure.
+     * time is lengthened for the film's ND filter and reciprocity failure, then snapped to the
+     * shutter scale; a manual time is used as set, and [Plan.filmEv] shows what the film gets.
+     * With flash and the shutter on auto the time is the sync speed ([SYNC_S]) and the offsets
+     * are the background's: the flash is metered at the shot ([preflash]); no ND with flash.
+     * With a film loaded (no flash), the sensor's ISO is lowered when it would get more than
+     * auto.
      * Throws if a manual mode needs the meter and no viewfinder frame has arrived yet.
      */
     fun plan(s: CaptureSettings): Plan {
         if (s.autoExposure) return (compIndex(s) * compStep).toFloat().let { Plan(null, null, it, it) }
         val ref = meterRef ?: throw IllegalStateException("The meter has no reading yet")
-        val target = ref * 2.0.pow(if (s.isoManual && s.shutterManual) 0.0 else s.ev.toDouble())
+        // A loaded film, without flash (the flash is metered from the shot's own RAW, so its
+        // sensor ISO stays the film's, and it takes no ND).
+        val filmShot = s.film != null && s.isoManual && !(s.flash && hasFlash)
+        val nd = if (filmShot) s.ndStops.coerceIn(0, CaptureSettings.ND_MAX) else 0
+        // The film behind the ND needs 2^nd times the light.
+        val target = ref * 2.0.pow(if (s.isoManual && s.shutterManual) 0.0 else s.ev.toDouble()) * 2.0.pow(nd)
         val rec = s.film?.let { id -> Lab.stocks.firstOrNull { it.id == id } }?.reciprocity
         val iso: Int; val ns: Long
         when {
@@ -174,27 +180,18 @@ class CameraController(
         }
         val isoC = iso.coerceIn(isoRange.lower, isoRange.upper)
         val nsC = ns.coerceIn(exposureRange.lower, exposureRange.upper)
-        var offset = CaptureSettings.log2(isoC * (nsC / 1e9) / ref)
+        // What the unfiltered light gives at the film's ISO, against auto.
+        val unfiltered = CaptureSettings.log2(isoC * (nsC / 1e9) / ref)
+        val offset = unfiltered - nd
         var sensorIso = isoC
-        var nd = 0.0
-        // A loaded film, without flash (the flash is metered from the shot's own RAW, so its
-        // sensor ISO stays the film's).
-        if (s.film != null && s.isoManual && !(s.flash && hasFlash)) {
-            // The sensor never goes over auto: that light would clip in the RAW.
-            if (offset > 0) sensorIso = (isoC * 2.0.pow(-offset)).roundToInt().coerceIn(isoRange.lower, isoC)
-            // Automatic ND: the meter's time is faster than the shutter can go, so the film
-            // is held at the metered exposure.
-            val target = s.ev.toDouble()
-            if (!s.shutterManual && nsC <= fastestShutterNs() && offset > target) { nd = offset - target; offset = target }
+        var sensorOver = 0.0
+        if (filmShot && unfiltered > 0) {
+            // The sensor never goes over auto if it can help it: that light would clip in the RAW.
+            sensorIso = (isoC * 2.0.pow(-unfiltered)).roundToInt().coerceIn(isoRange.lower, isoC)
+            sensorOver = (unfiltered - CaptureSettings.log2(isoC.toDouble() / sensorIso)).coerceAtLeast(0.0)
         }
         val loss = rec?.lossEv(nsC / 1e9) ?: 0.0
-        return Plan(isoC, nsC, offset.toFloat(), (offset - loss).toFloat(), sensorIso, nd.toFloat())
-    }
-
-    /** The fastest speed on the shutter scale this sensor can do. */
-    private fun fastestShutterNs(): Long {
-        val r = exposureRange
-        return CaptureSettings.SHUTTER_STEPS.map { (it * 1e9).toLong() }.filter { it in r.lower..r.upper }.minOrNull() ?: r.lower
+        return Plan(isoC, nsC, offset.toFloat(), (offset - loss).toFloat(), sensorIso, nd.toFloat(), sensorOver.toFloat())
     }
 
     /**

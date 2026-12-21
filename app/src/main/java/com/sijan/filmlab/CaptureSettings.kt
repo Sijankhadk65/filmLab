@@ -32,6 +32,12 @@ data class CaptureSettings(
      * as that stock.
      */
     val film: String? = null,
+    /**
+     * ND filter on the loaded film, in whole stops (0 = none, up to [ND_MAX]): the film gets
+     * that much less light, so the meter asks for a longer time. Only with a film loaded and
+     * no flash; the sensor gets the unfiltered light at a lower ISO ([CameraController.plan]).
+     */
+    val ndStops: Int = 0,
 ) {
     val autoExposure: Boolean get() = !isoManual && !shutterManual
     val ev: Float get() = evThirds / 3f
@@ -43,7 +49,7 @@ data class CaptureSettings(
             .putBoolean("isoManual", isoManual).putInt("iso", iso)
             .putBoolean("shutterManual", shutterManual).putLong("shutterNs", shutterNs)
             .putInt("evThirds", evThirds).putBoolean("flash", flash)
-            .putString("format", format).putString("film", film)
+            .putString("format", format).putString("film", film).putInt("ndStops", ndStops)
             .apply()
     }
 
@@ -59,8 +65,12 @@ data class CaptureSettings(
                 p.getInt("evThirds", d.evThirds), p.getBoolean("flash", d.flash),
                 FilmFormat.of(p.getString("format", d.format)).id,
                 p.getString("film", null),
+                p.getInt("ndStops", d.ndStops).coerceIn(0, ND_MAX),
             )
         }
+
+        /** The strongest ND filter, in stops (ND1000 is 10 stops). */
+        const val ND_MAX = 10
 
         /** 1/3-stop ISO scale. */
         val ISO_STEPS = intArrayOf(25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,

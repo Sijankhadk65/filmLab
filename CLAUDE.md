@@ -73,17 +73,22 @@ adb logcat -s FilmLab:V AndroidRuntime:E
   control is locked. The negative records `film`; `DevelopActivity` fixes the stock dial on it.
   "None" (and negatives without `film`) keep the free stock choice. Long times are used as
   metered (no cap); the meter shows times slower than 1/30 s (`SLOW_NS`) in red.
-- **Owner decision (2026-12-21): a loaded film never clips the sensor, and an automatic ND holds
-  it at the meter when the shutter runs out.** Amends 2026-12-19: the ISO shown and metered is
-  still the film's, but `Plan.sensorIso` (what the capture uses) drops below it by the shot's
-  offset over auto, so the RAW gets no more than auto (down to the sensor's minimum ISO). The
-  develop meters the RAW itself and applies `captureEv`, so this changes only noise and
-  clipping. With the shutter on auto at its fastest speed (`fastestShutterNs`) and the meter
-  still over, `Plan.ndEv` takes the excess off the film: `offsetEv`/`captureEv` become the
-  metered `ev`, and the meter line shows "ND 1⅓" (1/3 stops). Manual shutter: no ND, the film
-  gets what was set, the sensor is still protected. Flash shots are unchanged (sensor at the
-  film's ISO). Found in a sunny test: CineStill 800T at ISO 800 shot at 1/8085 s, +0.8 to
-  +1.6 EV over, sky clipped in the RAW, halation over the whole frame.
+- **Owner decision (2026-12-21): a loaded film never clips the sensor if it can help it, and
+  an ND filter (set by hand, not automatic) goes on the film.** Amends 2026-12-19: the ISO shown
+  and metered is still the film's, but `Plan.sensorIso` (what the capture uses) drops below it
+  by the shot's offset over auto, so the RAW gets no more than auto (down to the sensor's
+  minimum ISO, 47 on the Pixel's main lens). The develop meters the RAW itself and applies
+  `captureEv`, so this changes only noise and clipping. The ND pill (next to Film; whole stops,
+  Off to `ND_MAX` = 10, `CaptureSettings.ndStops`) asks the meter for 2^nd times the light, and
+  `captureEv` is the film's exposure through it. The ND is virtual: the sensor gets the
+  unfiltered light, so it can absorb only log2(film ISO / minimum ISO) stops (about 4 for
+  CineStill 800, 2 for Gold 200, 1 for Ektar 100); past that `Plan.sensorOverEv` > 0 and the
+  meter line's "ND n" turns red (the RAW may clip). Only with a film loaded; unloading the film
+  resets it; no ND with flash (flash shots keep the sensor at the film's ISO). An automatic ND
+  was tried first and replaced by this at the owner's request. Found in a sunny test:
+  CineStill 800T at ISO 800 shot at 1/8085 s, +0.8 to +1.6 EV over, sky clipped in the RAW,
+  halation over the whole frame. Tested 2026-12-21 (Pixel 7 Pro, dim room): CineStill at 1/4 s
+  manual, film +4.99 EV, sensor ISO 47, 0.000% clipped.
 - **Owner decision (2026-12-21): reciprocity failure, only for shots taken with the film loaded.**
   `"reciprocity": {"tc_s", "p"}` per stock (owner-approved values, sources in `_doc`;
   E100 and the colour negatives are estimates): Schwarzschild, loss `(1−p)·log2(t/tc_s)` stops

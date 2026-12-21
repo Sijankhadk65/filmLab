@@ -34,8 +34,10 @@ import kotlin.math.roundToInt
  * saved apart from the settings ("lens" in the "camera" preferences): changing it reopens
  * the camera, and each lens limits the saved settings to its own ranges.
  *
- * Over the viewfinder: the film format (masked frame; see [FilmFormat]), the loaded film and
- * a composition grid ("grid" in the "camera" preferences; view only).
+ * Over the viewfinder: the film format (masked frame; see [FilmFormat]), the loaded film, an
+ * ND filter on it (whole stops, [CaptureSettings.ndStops]; shown on the meter line, in red
+ * when the sensor can't take that much at its lowest ISO) and a composition grid ("grid" in
+ * the "camera" preferences; view only).
  *
  * Loading a film works like a film camera's film-speed dial: the ISO is fixed at the
  * stock's box speed ("iso" in stocks.json), so the meter picks the shutter for that film,
@@ -103,7 +105,7 @@ class MainActivity : AppCompatActivity() {
         overlay.grid = FrameOverlayView.Grid.entries.firstOrNull {
             it.name == getSharedPreferences("camera", MODE_PRIVATE).getString("grid", null)
         } ?: FrameOverlayView.Grid.OFF
-        ctl = mapOf("format" to R.id.ctlFormat, "film" to R.id.ctlFilm, "grid" to R.id.ctlGrid, "lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
+        ctl = mapOf("format" to R.id.ctlFormat, "film" to R.id.ctlFilm, "nd" to R.id.ctlNd, "grid" to R.id.ctlGrid, "lens" to R.id.ctlLens, "focus" to R.id.ctlFocus, "wb" to R.id.ctlWb, "iso" to R.id.ctlIso,
             "shutter" to R.id.ctlShutter, "ev" to R.id.ctlEv, "flash" to R.id.ctlFlash)
             .mapValues { findViewById(it.value) }
         settings = CaptureSettings.load(this)
@@ -224,6 +226,8 @@ class MainActivity : AppCompatActivity() {
             if (cam == null || !cam.hasFlash) { note("This camera has no flash."); return }
             change(settings.copy(flash = !settings.flash)); return
         }
+        if (name == "nd" && settings.film == null) { note("The ND filter goes on a loaded film. Load one first."); return }
+        if (name == "nd" && settings.flash) { note("No ND with flash: the flash is metered at the shot."); return }
         if (name == "iso" && settings.film != null) {
             note("ISO is set by the film (${filmStock(settings)?.let { Lab.shortName(it.name) }}). Unload it to change the ISO."); return
         }
@@ -254,7 +258,7 @@ class MainActivity : AppCompatActivity() {
             val f = if (p == 0) null else films.getOrNull(p - 1)
             if (f?.id == s.film) return
             // Loading fixes the ISO; unloading gives it back to auto.
-            change(if (f == null) s.copy(film = null, isoManual = false) else sanitize(s.copy(film = f.id)))
+            change(if (f == null) s.copy(film = null, isoManual = false, ndStops = 0) else sanitize(s.copy(film = f.id)))
             if (f != null && camera?.supportsManualSensor == false) note("This camera can't fix the ISO; it stays on auto.")
             return
         }
@@ -276,6 +280,7 @@ class MainActivity : AppCompatActivity() {
             "shutter" -> if (p == 0) s.copy(shutterManual = false) else s.copy(shutterManual = true, shutterNs = shutterSteps[m])
             "ev" -> s.copy(evThirds = evRange.first + p)
             "format" -> s.copy(format = FilmFormat.ALL[p.coerceIn(0, FilmFormat.ALL.size - 1)].id)
+            "nd" -> s.copy(ndStops = p.coerceIn(0, CaptureSettings.ND_MAX))
             else -> s
         })
     }
@@ -324,6 +329,8 @@ class MainActivity : AppCompatActivity() {
             "film" -> dial.setScale(films.size + 1, 96f,
                 { if (it == 0) "None" else Lab.shortName(films[it - 1].name) }, { true },
                 { if (it == 0) "No film · choose the stock when developing" else "${films[it - 1].name} · ISO ${films[it - 1].iso}" })
+            "nd" -> dial.setScale(CaptureSettings.ND_MAX + 1, 40f, { if (it == 0) "Off" else "$it" }, { true },
+                { if (it == 0) "No ND filter" else "$it stop${if (it > 1) "s" else ""} · ND${1 shl it}" })
             "grid" -> dial.setScale(FrameOverlayView.Grid.entries.size, 72f, { FrameOverlayView.Grid.entries[it].label },
                 { true }, { FrameOverlayView.Grid.entries[it].label })
             "lens" -> dial.setScale(lenses.size, 64f, { lenses[it].label }, { !lenses[it].crop }, { lenses[it].readout })
@@ -360,6 +367,7 @@ class MainActivity : AppCompatActivity() {
             "lens" -> lenses.indexOf(lens).coerceAtLeast(0)
             "format" -> FilmFormat.ALL.indexOf(FilmFormat.of(s.format))
             "film" -> 1 + films.indexOfFirst { it.id == s.film }   // -1 (none) -> 0
+            "nd" -> s.ndStops
             "grid" -> overlay.grid.ordinal
             "focus" -> if (s.focusManual) 1 + focusIndex(s.focusDiopters) else 0
             "wb" -> 1 + awbPresets.indexOfFirst { it.first == s.awbMode }   // -1 (auto) -> 0
@@ -381,6 +389,7 @@ class MainActivity : AppCompatActivity() {
         setCtl("format", "Format", fmt.label, !fmt.native)
         val film = filmStock(s)
         setCtl("film", "Film", film?.let { Lab.shortName(it.name) } ?: "None", film != null)
+        setCtl("nd", "ND", if (film == null || s.ndStops == 0) "Off" else "${s.ndStops}", film != null && s.ndStops > 0)
         setCtl("grid", "Grid", overlay.grid.label, overlay.grid != FrameOverlayView.Grid.OFF)
         lens.let { l -> setCtl("lens", "Lens", if (l == null) "—" else if (l.front) "Front" else "${l.equivMm}mm",
             l != null && l !== Lens.default(lenses)) }
@@ -458,23 +467,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val p = planned() ?: run { meter.text = "Metering…"; meterScale.ev = null; return }
-        meter.text = meterText(p.iso!!, p.ns!!, flash, low = cam.meterSource == CameraController.MeterSource.LOW, nd = p.ndEv)
-        meterScale.ev = p.filmEv   // what the film gets, after reciprocity failure and the ND
+        meter.text = meterText(p.iso!!, p.ns!!, flash, low = cam.meterSource == CameraController.MeterSource.LOW,
+            nd = p.ndEv.roundToInt(), ndClips = p.sensorOverEv > 0.2f)
+        meterScale.ev = p.filmEv   // what the film gets, through the ND and after reciprocity failure
     }
 
     /**
-     * "ISO 400  1/60" (plus "ND 1⅓" when the automatic ND holds a film shot back), with a shutter time too long to hand-hold in red. [low]: too dark for
+     * "ISO 400  1/60" (plus "ND 3" with an ND filter on the film), with a shutter time too long to hand-hold in red. [low]: too dark for
      * the meter, which then shows the time for the most light it can't rule out, plus "LO",
      * like a meter's needle stuck at the bottom of its scale: the scene needs at least that.
      */
-    private fun meterText(iso: Int, ns: Long, flash: String, low: Boolean = false, nd: Float = 0f): CharSequence = SpannableStringBuilder().apply {
+    private fun meterText(iso: Int, ns: Long, flash: String, low: Boolean = false, nd: Int = 0, ndClips: Boolean = false): CharSequence = SpannableStringBuilder().apply {
         append("ISO $iso  ")
         val st = length
         append(CaptureSettings.shutterText(ns))
         if (ns > SLOW_NS) setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), st, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        // The automatic ND filter, in 1/3 stops, like "ND 1⅓".
-        val thirds = (nd * 3).roundToInt()
-        if (thirds > 0) append("  ND ${if (thirds >= 3) "${thirds / 3}" else ""}${arrayOf("", "⅓", "⅔")[thirds % 3]}")
+        // The ND filter in stops; red when it is more than the sensor can take at its lowest
+        // ISO (the ND is virtual: the sensor gets the unfiltered light), so the RAW may clip.
+        if (nd > 0) {
+            val n = length
+            append("  ND $nd")
+            if (ndClips) setSpan(ForegroundColorSpan(0xFFE85A4A.toInt()), n, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         if (low) {
             val lo = length
             append("  LO")
