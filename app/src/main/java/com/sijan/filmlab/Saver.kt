@@ -11,6 +11,9 @@ import android.media.ExifInterface
 import android.media.Image
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Writes to Pictures/FilmLab via MediaStore (no storage permission needed). */
 object Saver {
@@ -65,15 +68,89 @@ object Saver {
         else -> ExifInterface.ORIENTATION_NORMAL
     }
 
-    /** The untouched sensor data, as a standard DNG (opens in Lightroom, darktable, Snapseed…). */
+    /**
+     * The untouched sensor data, as a standard DNG (opens in Lightroom, darktable, Snapseed…).
+     * Its colour profile is the shot's own colour transform ([shotProfile]), the one the
+     * develop uses, not the camera's static calibration.
+     */
     fun saveDng(ctx: Context, chars: CameraCharacteristics, result: CaptureResult, image: Image, rotation: Int, name: String): Uri {
-        val uri = insert(ctx, "$name.dng", "image/x-adobe-dng")
+        val bytes = ByteArrayOutputStream(image.width * image.height * 2 + (1 shl 20))
         DngCreator(chars, result).use { dng ->
             dng.setOrientation(exifOrientation(rotation))
-            ctx.contentResolver.openOutputStream(uri)!!.use { dng.writeImage(it, image) }
+            dng.writeImage(bytes, image)
         }
+        val dng = bytes.toByteArray()
+        shotProfile(dng, result)
+        val uri = insert(ctx, "$name.dng", "image/x-adobe-dng")
+        ctx.contentResolver.openOutputStream(uri)!!.use { it.write(dng) }
         publish(ctx, uri)
         return uri
+    }
+
+    /**
+     * Writes the shot's colour transform (COLOR_CORRECTION_TRANSFORM: white-balanced camera RGB
+     * to linear sRGB, what the develop's CCM is) into the DNG's colour profile, in place.
+     * DngCreator writes the camera's static calibration, and the Pixel's is a placeholder:
+     * ColorMatrix2 and the ForwardMatrices are plain sRGB/XYZ conversions, so raw readers
+     * (LibRaw, and so desktop/filmsim.py) took camera RGB as sRGB and rendered flat colour.
+     * Both illuminants get the same matrices: ForwardMatrix = Bradford(D65->D50) x sRGB->XYZ x
+     * CCM; ColorMatrix = diag(neutral) x (sRGB->XYZ x CCM)^-1, scaled so D65 white peaks at 1;
+     * CameraCalibration = identity. A result without a transform, or with the identity (the
+     * S26 Ultra's RAW stills), leaves the DNG as written.
+     */
+    private fun shotProfile(dng: ByteArray, result: CaptureResult) {
+        val t = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM) ?: return
+        val g = result.get(CaptureResult.COLOR_CORRECTION_GAINS) ?: return
+        val ccm = Array(3) { r -> DoubleArray(3) { c -> t.getElement(c, r).toDouble() } }
+        if ((0 until 3).all { r -> (0 until 3).all { c -> kotlin.math.abs(ccm[r][c] - if (r == c) 1.0 else 0.0) < 1e-4 } }) return
+        val s2x = arrayOf(doubleArrayOf(0.4124564, 0.3575761, 0.1804375), doubleArrayOf(0.2126729, 0.7151522, 0.0721750),
+            doubleArrayOf(0.0193339, 0.1191920, 0.9503041))
+        val d65d50 = arrayOf(doubleArrayOf(1.0478112, 0.0228866, -0.0501270), doubleArrayOf(0.0295424, 0.9904844, -0.0170491),
+            doubleArrayOf(-0.0092345, 0.0150436, 0.7521316))
+        val cam2xyz = mul(s2x, ccm)
+        val fm = mul(d65d50, cam2xyz)
+        val inv = inv3(cam2xyz) ?: return
+        val neutral = doubleArrayOf(g.greenEven / g.red.toDouble(), 1.0, g.greenEven / g.blue.toDouble())
+        val cm = Array(3) { r -> DoubleArray(3) { c -> neutral[r] * inv[r][c] } }
+        val white = DoubleArray(3) { r -> (0 until 3).sumOf { c -> cm[r][c] * s2x[c].sum() } }
+        val peak = white.max()
+        if (peak <= 0) return
+        for (row in cm) for (c in 0 until 3) row[c] /= peak
+        val id = Array(3) { r -> DoubleArray(3) { c -> if (r == c) 1.0 else 0.0 } }
+        patchMatrices(dng, mapOf(0xC621 to cm, 0xC622 to cm, 0xC714 to fm, 0xC715 to fm, 0xC623 to id, 0xC624 to id))
+    }
+
+    /** Overwrites 3x3 SRATIONAL tags of IFD 0 with [m] (denominator 10000); others are skipped. */
+    private fun patchMatrices(dng: ByteArray, m: Map<Int, Array<DoubleArray>>) {
+        val b = ByteBuffer.wrap(dng).order(if (dng[0] == 'I'.code.toByte()) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        val ifd = b.getInt(4)
+        val n = b.getShort(ifd).toInt() and 0xFFFF
+        for (i in 0 until n) {
+            val e = ifd + 2 + 12 * i
+            val tag = b.getShort(e).toInt() and 0xFFFF
+            val v = m[tag] ?: continue
+            if (b.getShort(e + 2).toInt() != 10 || b.getInt(e + 4) != 9) continue   // SRATIONAL[9]
+            val off = b.getInt(e + 8)
+            for (k in 0 until 9) {
+                b.putInt(off + 8 * k, Math.round(v[k / 3][k % 3] * 10000).toInt())
+                b.putInt(off + 8 * k + 4, 10000)
+            }
+        }
+    }
+
+    private fun mul(a: Array<DoubleArray>, b: Array<DoubleArray>) =
+        Array(3) { r -> DoubleArray(3) { c -> (0 until 3).sumOf { k -> a[r][k] * b[k][c] } } }
+
+    private fun inv3(m: Array<DoubleArray>): Array<DoubleArray>? {
+        val (a, b, c) = m[0].let { Triple(it[0], it[1], it[2]) }
+        val (d, e, f) = m[1].let { Triple(it[0], it[1], it[2]) }
+        val (g, h, i) = m[2].let { Triple(it[0], it[1], it[2]) }
+        val det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+        if (kotlin.math.abs(det) < 1e-12) return null
+        return arrayOf(
+            doubleArrayOf((e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det),
+            doubleArrayOf((f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det),
+            doubleArrayOf((d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det))
     }
 
     fun saveJpeg(ctx: Context, bmp: Bitmap, name: String): Uri {
