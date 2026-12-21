@@ -133,13 +133,27 @@ class CameraController(
         val iso: Int; val ns: Long
         when {
             s.isoManual && s.shutterManual -> { iso = s.iso; ns = s.shutterNs }
-            s.isoManual -> { iso = s.iso; ns = (target / iso * 1e9).roundToLong() }
+            s.isoManual -> { iso = s.iso; ns = snapShutter(target / iso) }
             else -> { ns = s.shutterNs; iso = (target / (ns / 1e9)).roundToInt() }
         }
         val isoC = iso.coerceIn(isoRange.lower, isoRange.upper)
         val nsC = ns.coerceIn(exposureRange.lower, exposureRange.upper)
         val offset = CaptureSettings.log2(isoC * (nsC / 1e9) / ref)
         return Triple(isoC, nsC, offset.toFloat())
+    }
+
+    /**
+     * The metered time [sec] rounded, in stops, to the nearest speed on the 1/3-stop shutter
+     * scale ([CaptureSettings.SHUTTER_STEPS]) that this sensor can do, as a meter's needle is
+     * read against a shutter dial. The rounding (at most 1/6 stop) shows in [plan]'s offset,
+     * so the develop keeps the exposure actually taken.
+     */
+    private fun snapShutter(sec: Double): Long {
+        val r = exposureRange
+        val steps = CaptureSettings.SHUTTER_STEPS.map { (it * 1e9).toLong() }.filter { it in r.lower..r.upper }
+        if (steps.isEmpty() || sec <= 0) return (sec * 1e9).roundToLong()
+        val l = CaptureSettings.log2(sec * 1e9)
+        return steps.minBy { abs(CaptureSettings.log2(it.toDouble()) - l) }
     }
 
     /** Focus, white balance and AE compensation shared by the viewfinder and the shot. */
